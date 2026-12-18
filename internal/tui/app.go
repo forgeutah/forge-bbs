@@ -174,9 +174,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case a.profile != nil:
 			return a, a.profile.passthrough(msg)
 		case a.compose != nil:
-			return a, a.compose.passthrough(msg)
+			return a, a.compose.passthrough(a, msg)
 		case a.tab == tabChat && a.chat.typing:
-			return a, a.chat.passthrough(msg)
+			return a, a.chat.passthrough(a, msg)
 		case a.tab == tabPeople && a.people.filtering:
 			return a, a.people.passthrough(msg)
 		}

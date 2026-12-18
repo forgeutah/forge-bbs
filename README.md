@@ -180,6 +180,10 @@ Palette, as in `internal/tui/styles.go`: backgrounds `#0B0E13`, `#11151C`,
   mentions, from the last 30 days: one row a thread, grouped by board.
   Nothing is stored for them; they are read from the posts, and "new" is
   the same read mark threads already keep.
+- **@ completes handles.** Type `@` in a thread, a reply or chat and the
+  first three matching members appear above the text, narrowing as you
+  type. `tab` or `enter` picks one, the arrows choose, `esc` closes the
+  list. People in the thread or room come first.
 - **Chat.** A lobby plus one room per board you have joined. Nobody creates
   rooms. Messages are live for everyone connected and are deleted after seven
   days. Select a run of messages and press `t` to turn them into a thread.

@@ -28,6 +28,8 @@ type chatView struct {
 	input  textinput.Model
 	typing bool
 	unread map[string]int
+	// at completes @handles in the input.
+	at mention
 
 	selecting bool
 	selFrom   int // first selected message; the selection runs to selTo
@@ -82,9 +84,15 @@ func (c *chatView) focus() tea.Cmd {
 	return c.input.Focus()
 }
 
-func (c *chatView) passthrough(msg tea.Msg) tea.Cmd {
+func (c *chatView) passthrough(a *App, msg tea.Msg) tea.Cmd {
 	var cmd tea.Cmd
 	c.input, cmd = c.input.Update(msg)
+	// The people talking in the room are offered first, latest first.
+	c.at.near = c.at.near[:0]
+	for i := len(c.msgs) - 1; i >= 0; i-- {
+		c.at.near = append(c.at.near, c.msgs[i].AuthorHandle)
+	}
+	c.at.trackInput(a, &c.input)
 	return cmd
 }
 
@@ -96,6 +104,14 @@ func (c *chatView) switchRoom(a *App, d int) {
 
 // updateTyping handles keys while the input has focus.
 func (c *chatView) updateTyping(a *App, msg tea.KeyPressMsg) tea.Cmd {
+	// While the list of @matches is open it takes tab, enter, the arrows
+	// and esc: enter picks a name before it sends the message.
+	if pick, used := c.at.key(msg.String()); used {
+		if pick != nil {
+			c.at.pickInput(a, &c.input, pick)
+		}
+		return nil
+	}
 	switch msg.String() {
 	case "esc", "tab":
 		c.typing = false
@@ -118,11 +134,12 @@ func (c *chatView) updateTyping(a *App, msg tea.KeyPressMsg) tea.Cmd {
 			return nil
 		}
 		c.input.Reset()
+		c.at = mention{}
 		a.reloadChat()
 		a.hub.Publish(hub.Event{Kind: hub.Chat, Room: r.key, MemberID: a.me.ID})
 		return nil
 	}
-	return c.passthrough(msg)
+	return c.passthrough(a, msg)
 }
 
 // update handles keys while the input does not have focus.
@@ -269,7 +286,12 @@ func (c *chatView) view(a *App) (string, []hint, string) {
 		body = append(body, "")
 	}
 	body = append(body, ml...)
-	body = append(body, sLine.Render(strings.Repeat("─", mw)))
+	if c.typing && c.at.open() {
+		// The matches sit on the rule, right above the input.
+		body = append(body, " "+sLine.Render("─ ")+c.at.bar(mw-4))
+	} else {
+		body = append(body, sLine.Render(strings.Repeat("─", mw)))
+	}
 	switch {
 	case c.selecting:
 		n := c.selTo - c.selFrom + 1
@@ -304,7 +326,10 @@ func (c *chatView) view(a *App) (string, []hint, string) {
 	case c.selecting:
 		hints = []hint{{"k/j", "grow/shrink"}, {"t", "to thread"}, {"esc", "cancel"}}
 	case c.typing:
-		hints = []hint{{"enter", "send"}, {"ctrl+n/p", "next/prev room"}, {"esc", "leave input"}}
+		hints = []hint{{"enter", "send"}, {"@", "name someone"}, {"ctrl+n/p", "next/prev room"}, {"esc", "leave input"}}
+		if c.at.open() {
+			hints = c.at.hints()
+		}
 	default:
 		hints = []hint{{"enter", "type"}, {"j/k", "rooms"}, {"v", "select"}, {"1 3", "tabs"}, {"q", "quit"}}
 	}
