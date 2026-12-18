@@ -73,7 +73,8 @@ CREATE TABLE IF NOT EXISTS posts (
     thread_id  INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
     author_id  INTEGER NOT NULL REFERENCES members(id),
     body       TEXT    NOT NULL,
-    created_at INTEGER NOT NULL
+    created_at INTEGER NOT NULL,
+    parent_id  INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS posts_thread ON posts(thread_id, id);
 CREATE TABLE IF NOT EXISTS post_helpful (
@@ -155,6 +156,7 @@ func Open(path string) (*Store, error) {
 // database made by an older version gets them here.
 var addedColumns = []struct{ table, column, def string }{
 	{"members", "intro_off", "INTEGER NOT NULL DEFAULT 0"},
+	{"posts", "parent_id", "INTEGER NOT NULL DEFAULT 0"},
 }
 
 func (s *Store) migrate() error {
@@ -624,8 +626,11 @@ func (s *Store) CreateThread(ctx context.Context, boardID, authorID int64, title
 
 // Post is one message in a thread. The first post is the thread's opener.
 type Post struct {
-	ID           int64
-	ThreadID     int64
+	ID       int64
+	ThreadID int64
+	// ParentID is the reply this post answers. Zero for the opening post
+	// and for a reply to the thread itself.
+	ParentID     int64
 	AuthorID     int64
 	AuthorHandle string
 	AuthorHelps  string
@@ -640,7 +645,7 @@ func (s *Store) Posts(ctx context.Context, viewerID, threadID int64) ([]*Post, e
 	rows, err := s.db.QueryContext(ctx, `SELECT p.id, p.thread_id, p.author_id, m.handle, m.helps, p.body,
 		(SELECT COUNT(*) FROM post_helpful h WHERE h.post_id = p.id),
 		EXISTS(SELECT 1 FROM post_helpful h WHERE h.post_id = p.id AND h.member_id = ?1),
-		p.created_at
+		p.created_at, p.parent_id
 		FROM posts p JOIN members m ON m.id = p.author_id WHERE p.thread_id = ?2 ORDER BY p.id`, viewerID, threadID)
 	if err != nil {
 		return nil, err
@@ -650,7 +655,7 @@ func (s *Store) Posts(ctx context.Context, viewerID, threadID int64) ([]*Post, e
 	for rows.Next() {
 		var p Post
 		var created int64
-		if err := rows.Scan(&p.ID, &p.ThreadID, &p.AuthorID, &p.AuthorHandle, &p.AuthorHelps, &p.Body, &p.Helpful, &p.MarkedByMe, &created); err != nil {
+		if err := rows.Scan(&p.ID, &p.ThreadID, &p.AuthorID, &p.AuthorHandle, &p.AuthorHelps, &p.Body, &p.Helpful, &p.MarkedByMe, &created, &p.ParentID); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = time.Unix(created, 0)
@@ -659,8 +664,13 @@ func (s *Store) Posts(ctx context.Context, viewerID, threadID int64) ([]*Post, e
 	return out, rows.Err()
 }
 
-// Reply adds a post to a thread and returns its id.
-func (s *Store) Reply(ctx context.Context, threadID, authorID int64, body string) (int64, error) {
+// ErrBadParent is returned by Reply when the post being answered is not in
+// the thread.
+var ErrBadParent = errors.New("that post is not in this thread")
+
+// Reply adds a post to a thread and returns its id. parentID is the reply
+// being answered, or zero to reply to the thread itself.
+func (s *Store) Reply(ctx context.Context, threadID, parentID, authorID int64, body string) (int64, error) {
 	body = strings.TrimSpace(body)
 	if body == "" {
 		return 0, ErrEmpty
@@ -671,7 +681,22 @@ func (s *Store) Reply(ctx context.Context, threadID, authorID int64, body string
 		return 0, err
 	}
 	defer tx.Rollback()
-	res, err := tx.ExecContext(ctx, `INSERT INTO posts (thread_id, author_id, body, created_at) VALUES (?, ?, ?, ?)`, threadID, authorID, body, now)
+	if parentID != 0 {
+		var parentThread, opening int64
+		err := tx.QueryRowContext(ctx, `SELECT p.thread_id, (SELECT MIN(id) FROM posts WHERE thread_id = p.thread_id)
+			FROM posts p WHERE p.id = ?`, parentID).Scan(&parentThread, &opening)
+		if errors.Is(err, sql.ErrNoRows) || (err == nil && parentThread != threadID) {
+			return 0, ErrBadParent
+		}
+		if err != nil {
+			return 0, err
+		}
+		// Answering the opening post is replying to the thread.
+		if parentID == opening {
+			parentID = 0
+		}
+	}
+	res, err := tx.ExecContext(ctx, `INSERT INTO posts (thread_id, author_id, body, created_at, parent_id) VALUES (?, ?, ?, ?, ?)`, threadID, authorID, body, now, parentID)
 	if err != nil {
 		return 0, fmt.Errorf("store: insert reply: %w", err)
 	}

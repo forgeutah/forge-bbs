@@ -29,8 +29,11 @@ type threadsView struct {
 
 	preview []*store.Post
 
-	open   *store.Thread
+	open *store.Thread
+	// posts is the open thread in reading order: each reply is followed by
+	// the replies to it. depth is how far each one is nested.
 	posts  []*store.Post
+	depth  []int
 	pi     int
 	scroll int
 	// reserve is how many rows at the bottom the inline reply box is using.
@@ -69,6 +72,15 @@ func (t *threadsView) post() *store.Post {
 		return nil
 	}
 	return t.posts[t.pi]
+}
+
+// selectPost puts the cursor on the post with this id, if it is there.
+func (t *threadsView) selectPost(id int64) {
+	for i, p := range t.posts {
+		if p.ID == id {
+			t.pi = i
+		}
+	}
 }
 
 func (t *threadsView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
@@ -161,7 +173,7 @@ func (t *threadsView) moveBoard(a *App, d int) {
 // openDir shows the all-boards directory, with the cursor on the board
 // that was on screen.
 func (t *threadsView) openDir(a *App) {
-	t.open, t.posts = nil, nil
+	t.open, t.posts, t.depth = nil, nil, nil
 	t.dir, t.di = true, t.bi
 	a.reloadBoards()
 }
@@ -330,7 +342,7 @@ func (t *threadsView) viewDir(a *App) (string, []hint, string) {
 func (t *threadsView) updateOpen(a *App, msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
 	case "q", "esc", "left", "h", "backspace":
-		t.open, t.posts = nil, nil
+		t.open, t.posts, t.depth = nil, nil, nil
 		a.reloadThreads()
 	case "j", "down":
 		t.pi = clamp(t.pi+1, 0, len(t.posts)-1)
@@ -344,10 +356,15 @@ func (t *threadsView) updateOpen(a *App, msg tea.KeyPressMsg) tea.Cmd {
 	case "G", "end":
 		t.pi = len(t.posts) - 1
 		t.keepVisible(a)
-	case "r":
-		a.compose = newReplyComposer(a, t.open)
+	case "r", "R":
+		// r answers the selected post, so replies can chain as deep as the
+		// conversation goes. R answers the thread wherever the cursor is.
+		var to *store.Post
+		if msg.String() == "r" && t.pi > 0 {
+			to = t.post()
+		}
+		a.compose = newReplyComposer(a, t.open, to)
 		t.reserve = a.compose.rows()
-		t.pi = len(t.posts) - 1
 		t.keepVisible(a)
 		return a.compose.focus()
 	case "+", "=":
@@ -529,6 +546,43 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 	return joinCols(h, cols...), hints, title
 }
 
+// threadTree puts a thread's posts in reading order: the opening post, then
+// each reply followed at once by the replies to it, oldest first at every
+// level. It returns how deep each one is nested: 0 for the opening post, 1
+// for a reply to the thread, 2 for a reply to that, and so on.
+func threadTree(posts []*store.Post) ([]*store.Post, []int) {
+	if len(posts) == 0 {
+		return nil, nil
+	}
+	known := make(map[int64]bool, len(posts))
+	for _, p := range posts {
+		known[p.ID] = true
+	}
+	kids := map[int64][]*store.Post{}
+	for _, p := range posts[1:] {
+		parent := p.ParentID
+		// A reply whose parent is gone, or is itself, hangs off the thread.
+		if !known[parent] || parent == p.ID || parent == posts[0].ID {
+			parent = 0
+		}
+		kids[parent] = append(kids[parent], p)
+	}
+	out, depth := []*store.Post{posts[0]}, []int{0}
+	var walk func(parent int64, d int)
+	walk = func(parent int64, d int) {
+		for _, p := range kids[parent] {
+			out, depth = append(out, p), append(depth, d)
+			walk(p.ID, d+1)
+		}
+	}
+	walk(0, 1)
+	return out, depth
+}
+
+// maxIndent is the most a nested reply is pushed right, in columns. Deeper
+// replies line up there; each still names who it answers.
+const maxIndent = 16
+
 // layout renders the open thread into lines and records where each post
 // starts, so the selected post can be scrolled into view.
 func (t *threadsView) layout(a *App, w int) (lines []string, starts []int) {
@@ -554,9 +608,19 @@ func (t *threadsView) layout(a *App, w int) (lines []string, starts []int) {
 		if p.MarkedByMe {
 			head += sGreen.Render(" (you)")
 		}
-		indent := ""
-		if i > 0 {
-			indent = "  "
+		d := 0
+		if i < len(t.depth) {
+			d = t.depth[i]
+		}
+		indent := strings.Repeat(" ", clamp(2*d, 0, min(maxIndent, max(inner-30, 0))))
+		// A reply to a reply says whose it answers, since indentation alone
+		// stops telling you once a chain is long or interleaved.
+		if d > 1 {
+			for _, parent := range t.posts {
+				if parent.ID == p.ParentID {
+					head = sDim.Render("↳ @"+parent.AuthorHandle+"  ") + head
+				}
+			}
 		}
 		lines = append(lines, mark+indent+head)
 		for _, l := range renderBody(p.Body, inner-len(indent)) {
@@ -644,7 +708,7 @@ func (t *threadsView) viewOpen(a *App) (string, []hint, string) {
 	cols := [][]string{column(ml, mainW, h)}
 	if railW > 0 {
 		rl := []string{" " + sLabel.Render("ACTIONS")}
-		for _, k := range [][2]string{{"r", "reply"}, {"+", "mark helpful"}, {"a", "accept as answer"}, {"h", "back to board"}} {
+		for _, k := range [][2]string{{"r", "reply to this post"}, {"R", "reply to the thread"}, {"+", "mark helpful"}, {"a", "accept as answer"}, {"h", "back to board"}} {
 			rl = append(rl, " "+sStrong.Render(k[0])+"  "+sText.Render(k[1]))
 		}
 		rl = append(rl, "", " "+sLabel.Render("IN THIS THREAD"))
@@ -661,6 +725,6 @@ func (t *threadsView) viewOpen(a *App) (string, []hint, string) {
 		}
 		cols = append(cols, column(rl, railW, h))
 	}
-	hints := []hint{{"j/k", "next reply"}, {"r", "reply"}, {"+", "helpful"}, {"a", "accept answer"}, {"h", "back"}}
+	hints := []hint{{"j/k", "next reply"}, {"r", "reply to this"}, {"R", "reply to thread"}, {"+", "helpful"}, {"a", "accept answer"}, {"h", "back"}}
 	return joinCols(h, cols...), hints, th.BoardSlug + " › " + th.Title
 }

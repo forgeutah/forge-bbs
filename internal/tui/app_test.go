@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -482,7 +483,7 @@ func TestReplyBoxSitsUnderTheThread(t *testing.T) {
 		t.Fatal("reply composer did not open")
 	}
 	// The thread is still on screen above the box, and the frame is intact.
-	mustContain(t, a, "general › Inline reply", "First post body.", "reply ›", "ctrl+s send")
+	mustContain(t, a, "general › Inline reply", "First post body.", "reply to the thread ›", "ctrl+s send")
 	lines := strings.Split(screen(a), "\n")
 	if len(lines) != a.h {
 		t.Fatalf("%d lines, want %d", len(lines), a.h)
@@ -561,4 +562,100 @@ func TestPostsAreDividedByARule(t *testing.T) {
 		t.Fatalf("rule is not a plain faint line: %q", rule)
 	}
 	dump(t, "10-thread-rules", a)
+}
+
+// Replies chain: r answers the selected post, at any depth, and each reply
+// sits under the one it answers.
+func TestRepliesNestAsDeepAsTheConversationGoes(t *testing.T) {
+	w := newWorld(t)
+	tom := w.join(t, 1, "tomk")
+	mia := w.join(t, 2, "mia")
+	press(tom, "esc", "n", "Nesting", "tab", "opening", "ctrl+s", "enter")
+	press(mia, "esc")
+	mia.Update(hub.Event{Kind: hub.Thread, BoardID: mia.threads.board().ID})
+	press(mia, "l", "l")
+	sync := func() {
+		for _, a := range []*App{tom, mia} {
+			a.Update(hub.Event{Kind: hub.Thread, BoardID: a.threads.board().ID, ThreadID: a.threads.open.ID})
+		}
+	}
+	shape := func(a *App) string {
+		var out []string
+		for i, p := range a.threads.posts {
+			out = append(out, fmt.Sprintf("%d:%s", a.threads.depth[i], p.Body))
+		}
+		return strings.Join(out, " ")
+	}
+
+	// Two replies to the thread, then a chain under the first.
+	press(tom, "r", "a", "ctrl+s") // cursor was on the opening post
+	press(tom, "R", "b", "ctrl+s") // R: the thread, though the cursor is on a
+	sync()
+	if got := shape(mia); got != "0:opening 1:a 1:b" {
+		t.Fatalf("flat replies = %q", got)
+	}
+	press(mia, "j") // on a
+	mustContain(t, mia, "r  reply to this post", "R  reply to the thread")
+	press(mia, "r")
+	mustContain(t, mia, "reply to @tomk ›")
+	press(mia, "a1", "ctrl+s")
+	if mia.threads.post().Body != "a1" {
+		t.Fatalf("after replying the cursor is on %q, want the new reply", mia.threads.post().Body)
+	}
+	press(mia, "r", "a1x", "ctrl+s", "r", "a1xy", "ctrl+s") // each answers the one before
+	sync()
+	want := "0:opening 1:a 2:a1 3:a1x 4:a1xy 1:b"
+	if got := shape(mia); got != want {
+		t.Fatalf("mia sees %q, want %q", got, want)
+	}
+	if got := shape(tom); got != want {
+		t.Fatalf("tom sees %q, want %q", got, want)
+	}
+
+	// Each level is pushed further right, and a nested reply names its parent.
+	lines, starts := mia.threads.layout(mia, 100)
+	col := func(i int) int {
+		body := string([]rune(ansi.Strip(lines[starts[i]+1]))[2:]) // the body line, past the cursor mark
+		return len(body) - len(strings.TrimLeft(body, " "))
+	}
+	for i := 1; i <= 4; i++ {
+		if col(i) <= col(i-1) {
+			t.Fatalf("post %d is not indented past its parent: %d vs %d", i, col(i), col(i-1))
+		}
+	}
+	if col(5) != col(1) {
+		t.Fatalf("a reply to the thread should line up with the other one: %d vs %d", col(5), col(1))
+	}
+	if head := ansi.Strip(lines[starts[3]]); !strings.Contains(head, "↳ @mia") {
+		t.Fatalf("a nested reply does not name who it answers: %q", head)
+	}
+	if head := ansi.Strip(lines[starts[1]]); strings.Contains(head, "↳") {
+		t.Fatalf("a reply to the thread should not point at anyone: %q", head)
+	}
+
+	// A reply landing above the cursor does not move it off its post.
+	press(tom, "g", "j", "j") // tom is on a1
+	if tom.threads.post().Body != "a1" {
+		t.Fatalf("tom is on %q", tom.threads.post().Body)
+	}
+	press(mia, "g", "j", "r", "a2", "ctrl+s") // mia answers a
+	sync()
+	if tom.threads.post().Body != "a1" {
+		t.Fatalf("a new reply moved tom's cursor to %q", tom.threads.post().Body)
+	}
+	if got := shape(tom); got != "0:opening 1:a 2:a1 3:a1x 4:a1xy 2:a2 1:b" {
+		t.Fatalf("after a2: %q", got)
+	}
+	dump(t, "11-nested-replies", mia)
+
+	// Very deep chains stop moving right and still fit a narrow terminal.
+	for range 12 {
+		press(mia, "G", "k", "r", "deeper", "ctrl+s")
+	}
+	mia.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	for i, l := range strings.Split(screen(mia), "\n") {
+		if got := ansi.StringWidth(l); got != 80 {
+			t.Fatalf("line %d is %d wide, want 80", i, got)
+		}
+	}
 }

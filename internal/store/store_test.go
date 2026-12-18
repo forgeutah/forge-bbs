@@ -105,7 +105,7 @@ func TestThreadsUnreadHelpfulAndAnswers(t *testing.T) {
 		t.Fatalf("board unread = %d, want 1", bs[1].Unread)
 	}
 
-	pid, err := s.Reply(ctx, tid, helper.ID, "Try this.")
+	pid, err := s.Reply(ctx, tid, 0, helper.ID, "Try this.")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -281,5 +281,48 @@ func TestOlderDatabaseGainsNewColumns(t *testing.T) {
 	}
 	if got, _ = st.Member(ctx, m.ID); !got.IntroOff {
 		t.Fatal("IntroOff was not saved")
+	}
+}
+
+func TestReplyParents(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	m, _ := st.UpsertMember(ctx, Identity{ForgeUserID: 1, Email: "ann@example.com", Name: "Ann"})
+	boards, _ := st.Boards(ctx, m.ID)
+	one, _ := st.CreateThread(ctx, boards[0].ID, m.ID, "One", KindDiscussion, "open one")
+	two, _ := st.CreateThread(ctx, boards[0].ID, m.ID, "Two", KindDiscussion, "open two")
+
+	a, err := st.Reply(ctx, one, 0, m.ID, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := st.Reply(ctx, one, a, m.ID, "b answers a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	posts, _ := st.Posts(ctx, m.ID, one)
+	// Answering the opening post is the same as replying to the thread.
+	c, err := st.Reply(ctx, one, posts[0].ID, m.ID, "c answers the opening post")
+	if err != nil {
+		t.Fatal(err)
+	}
+	posts, _ = st.Posts(ctx, m.ID, one)
+	parents := map[int64]int64{}
+	for _, p := range posts {
+		parents[p.ID] = p.ParentID
+	}
+	if parents[a] != 0 || parents[b] != a || parents[c] != 0 {
+		t.Fatalf("parents = %v (a=%d b=%d c=%d)", parents, a, b, c)
+	}
+	// A post in another thread, or one that does not exist, is refused.
+	if _, err := st.Reply(ctx, two, a, m.ID, "wrong thread"); !errors.Is(err, ErrBadParent) {
+		t.Fatalf("reply across threads: %v", err)
+	}
+	if _, err := st.Reply(ctx, one, 99999, m.ID, "no such post"); !errors.Is(err, ErrBadParent) {
+		t.Fatalf("reply to a missing post: %v", err)
 	}
 }

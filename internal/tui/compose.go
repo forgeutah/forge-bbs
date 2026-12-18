@@ -14,8 +14,10 @@ import (
 
 // composer writes a new thread or a reply.
 type composer struct {
-	reply     bool
-	thread    *store.Thread
+	reply  bool
+	thread *store.Thread
+	// to is the reply being answered. Nil when replying to the thread.
+	to        *store.Post
 	boardID   int64
 	boardSlug string
 	title     textinput.Model
@@ -50,12 +52,12 @@ func newThreadComposer(a *App, b *store.Board, title, body string) *composer {
 // replyRows is the height of the inline reply box's text area.
 const replyRows = 5
 
-func newReplyComposer(a *App, th *store.Thread) *composer {
+func newReplyComposer(a *App, th *store.Thread, to *store.Post) *composer {
 	ta := newBody(a, "")
 	ta.Placeholder = "Your reply. Markdown is fine."
 	ta.SetWidth(max(a.w-6, 20))
 	ta.SetHeight(replyRows)
-	return &composer{reply: true, thread: th, boardID: th.BoardID, boardSlug: th.BoardSlug, body: ta, onBody: true}
+	return &composer{reply: true, thread: th, to: to, boardID: th.BoardID, boardSlug: th.BoardSlug, body: ta, onBody: true}
 }
 
 // rows is how much of the thread view the inline reply box takes.
@@ -119,14 +121,19 @@ func (c *composer) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 
 func (c *composer) submit(a *App) tea.Cmd {
 	if c.reply {
-		if _, err := a.st.Reply(a.ctx, c.thread.ID, a.me.ID, c.body.Value()); err != nil {
+		var parent int64
+		if c.to != nil {
+			parent = c.to.ID
+		}
+		id, err := a.st.Reply(a.ctx, c.thread.ID, parent, a.me.ID, c.body.Value())
+		if err != nil {
 			a.fail(err)
 			return nil
 		}
 		a.closeCompose()
 		a.hub.Publish(hub.Event{Kind: hub.Thread, BoardID: c.boardID, ThreadID: c.thread.ID, MemberID: a.me.ID})
 		a.reloadPosts()
-		a.threads.pi = len(a.threads.posts) - 1
+		a.threads.selectPost(id)
 		a.threads.keepVisible(a)
 		a.say("reply posted")
 		return nil
@@ -162,11 +169,18 @@ func (c *composer) submit(a *App) tea.Cmd {
 	return nil
 }
 
+func (c *composer) replyLabel() string {
+	if c.to != nil {
+		return "reply to @" + c.to.AuthorHandle + " ›"
+	}
+	return "reply to the thread ›"
+}
+
 func (c *composer) view(a *App) (string, []hint, string) {
 	if c.reply {
 		// The thread stays on screen; the reply box sits under it.
 		thread, _, where := a.threads.viewOpen(a)
-		lines := []string{thread, sLine.Render(strings.Repeat("─", a.w)), " " + sFlame.Render("reply ›") + sDim.Render(" markdown · ``` for code")}
+		lines := []string{thread, sLine.Render(strings.Repeat("─", a.w)), " " + sFlame.Render(c.replyLabel()) + sDim.Render(" markdown · ``` for code")}
 		for _, l := range strings.Split(c.body.View(), "\n") {
 			lines = append(lines, "  "+l)
 		}
