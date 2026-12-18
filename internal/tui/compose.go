@@ -161,7 +161,8 @@ func (c *composer) submit(a *App) tea.Cmd {
 		a.closeCompose()
 		a.hub.Publish(hub.Event{Kind: hub.Thread, BoardID: c.boardID, ThreadID: c.thread.ID, MemberID: a.me.ID})
 		a.reloadPosts()
-		a.threads.selectPost(id)
+		// The new reply may be deeper than the screen shows: step in to it.
+		a.threads.reveal(id)
 		a.threads.keepVisible(a)
 		a.say("reply posted")
 		return nil

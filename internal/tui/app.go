@@ -318,10 +318,11 @@ func (a *App) helpView() (string, []hint, string) {
 		{"", ""},
 		{"posts", ""},
 		{"b", "list every board; space there joins or leaves one"},
-		{"your feed", "top of the left column: every post on your boards, newest first"},
+		{"your feed", "top of the left column: every post on your boards, newest first by when it was started"},
 		{"notifications", "under it: replies to what you wrote, and @mentions, by board"},
 		{"n", "start a post on this board"},
 		{"r", "reply to the selected reply; R replies to the original post (OP)"},
+		{"enter", "on \"N more replies\": step into the replies folded under it"},
 		{"+", "mark the selected reply helpful"},
 		{"h / l", "left and right: back out of a post or list, into one"},
 		{"m", "mark every post on this board read; M does every board"},
@@ -418,8 +419,8 @@ func (a *App) reloadPosts() {
 		keep = p.ID
 	}
 	a.threads.open = fresh
-	a.threads.posts, a.threads.depth = threadTree(posts)
-	a.threads.pi = clamp(a.threads.pi, 0, len(posts)-1)
+	a.threads.all = posts
+	a.threads.rebuild()
 	a.threads.selectPost(keep)
 	a.fail(a.st.MarkRead(a.ctx, t.ID, a.me.ID))
 	a.reloadNotices()

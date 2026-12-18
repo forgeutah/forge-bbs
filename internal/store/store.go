@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS threads (
     last_post_id   INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS threads_board ON threads(board_id, last_post_at DESC);
+CREATE INDEX IF NOT EXISTS threads_board_created ON threads(board_id, created_at DESC);
 CREATE TABLE IF NOT EXISTS posts (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     thread_id  INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
@@ -561,9 +562,10 @@ func scanThread(r scanner) (*Thread, error) {
 	return &t, nil
 }
 
-// Threads lists a board's threads, most recently active first.
+// Threads lists a board's threads, newest first. A reply does not move a
+// thread: the order is by when each was started.
 func (s *Store) Threads(ctx context.Context, viewerID, boardID int64) ([]*Thread, error) {
-	rows, err := s.db.QueryContext(ctx, threadSelect+` WHERE t.board_id = ?2 ORDER BY t.last_post_at DESC, t.id DESC LIMIT 200`, viewerID, boardID)
+	rows, err := s.db.QueryContext(ctx, threadSelect+` WHERE t.board_id = ?2 ORDER BY t.created_at DESC, t.id DESC LIMIT 200`, viewerID, boardID)
 	if err != nil {
 		return nil, err
 	}
@@ -579,12 +581,12 @@ func (s *Store) Threads(ctx context.Context, viewerID, boardID int64) ([]*Thread
 	return out, rows.Err()
 }
 
-// Feed lists the threads on every board the member has joined, most recently
-// active first.
+// Feed lists the threads on every board the member has joined, newest first,
+// by when each was started.
 func (s *Store) Feed(ctx context.Context, viewerID int64) ([]*Thread, error) {
 	rows, err := s.db.QueryContext(ctx, threadSelect+` WHERE EXISTS
 		(SELECT 1 FROM board_members bm WHERE bm.board_id = t.board_id AND bm.member_id = ?1)
-		ORDER BY t.last_post_at DESC, t.id DESC LIMIT 200`, viewerID)
+		ORDER BY t.created_at DESC, t.id DESC LIMIT 200`, viewerID)
 	if err != nil {
 		return nil, err
 	}
