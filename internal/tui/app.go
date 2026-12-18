@@ -312,8 +312,10 @@ func (a *App) helpView() (string, []hint, string) {
 		{"threads", ""},
 		{"b", "list every board; space there joins or leaves one"},
 		{"n", "start a thread on this board"},
-		{"r", "reply to the open thread"},
-		{"h", "mark the selected reply helpful"},
+		{"r", "reply to the selected post; R replies to the thread"},
+		{"+", "mark the selected reply helpful"},
+		{"h / l", "left and right: back out of a thread or list, into one"},
+		{"m", "mark every thread on this board read; M does every board"},
 		{"a", "accept the selected reply as the answer (your threads)"},
 		{"", ""},
 		{"chat", ""},
@@ -405,8 +407,16 @@ func (a *App) reloadPosts() {
 		a.fail(err)
 		return
 	}
-	a.threads.open, a.threads.posts = fresh, posts
+	// A new reply can land in the middle of the thread, so keep the cursor
+	// on the post it was on, not on a row number.
+	var keep int64
+	if p := a.threads.post(); p != nil {
+		keep = p.ID
+	}
+	a.threads.open = fresh
+	a.threads.posts, a.threads.depth = threadTree(posts)
 	a.threads.pi = clamp(a.threads.pi, 0, len(posts)-1)
+	a.threads.selectPost(keep)
 	a.fail(a.st.MarkRead(a.ctx, t.ID, a.me.ID))
 	a.threads.keepVisible(a)
 }

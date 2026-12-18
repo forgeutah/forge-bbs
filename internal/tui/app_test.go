@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -114,7 +115,152 @@ func TestFirstConnectionOnboards(t *testing.T) {
 	if !a.me.Onboarded || a.me.Helps != "go, postgres" || a.me.Learning != "rust" || !a.me.OpenMentor {
 		t.Fatalf("profile not saved: %+v", a.me)
 	}
-	mustContain(t, a, "YOUR BOARDS", "general", "b all boards", "welcome, @dana.w")
+	// A new member lands on the list of every board, to pick more.
+	mustContain(t, a, "boards · 8 · you are in 1", "[x] general", "[ ] ai", "welcome, @dana.w")
+	press(a, "q")
+	mustContain(t, a, "YOUR BOARDS", "general", "b all boards")
+}
+
+func arrow(a *App, code rune) { a.Update(tea.KeyPressMsg{Code: code}) }
+
+// In the profile form, up and down move between rows, and left and right
+// move along the row of "open to" boxes.
+func TestProfileFormArrowsFollowTheLayout(t *testing.T) {
+	w := newWorld(t)
+	a := w.join(t, 1, "dana")
+	f := a.profile
+	want := func(stop int, after string) {
+		t.Helper()
+		if f.field != stop {
+			t.Fatalf("after %s: on stop %d, want %d", after, f.field, stop)
+		}
+	}
+	want(stopHandle, "opening")
+	arrow(a, tea.KeyDown)
+	arrow(a, tea.KeyDown)
+	want(stopLearning, "two downs")
+	arrow(a, tea.KeyDown)
+	want(stopMentor, "down into the boxes")
+	arrow(a, tea.KeyRight)
+	arrow(a, tea.KeyRight)
+	want(stopTalk, "two rights")
+	arrow(a, tea.KeyRight)
+	want(stopTalk, "right at the end of the row")
+	press(a, "space")
+	arrow(a, tea.KeyLeft)
+	want(stopPair, "left")
+	// Down leaves the row of boxes in one step, wherever you are in it.
+	arrow(a, tea.KeyDown)
+	want(stopIntro, "down from the middle box")
+	arrow(a, tea.KeyUp)
+	want(stopMentor, "up into the boxes")
+	arrow(a, tea.KeyUp)
+	want(stopLearning, "up out of the boxes")
+	// In a text field, left and right belong to the cursor.
+	arrow(a, tea.KeyLeft)
+	want(stopLearning, "left in a text field")
+	press(a, "ctrl+s")
+	if !a.me.OpenTalk || a.me.OpenPair || a.me.OpenMentor {
+		t.Fatalf("only 'giving a talk' was toggled: %+v", a.me)
+	}
+}
+
+// shift+enter (and its stand-ins) put a new line in a post, the same as
+// enter does.
+func TestShiftEnterAddsANewLine(t *testing.T) {
+	w := newWorld(t)
+	a := w.join(t, 1, "dana")
+	press(a, "esc", "n", "Two lines", "tab", "first")
+	a.Update(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift})
+	press(a, "second")
+	a.Update(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModAlt})
+	press(a, "third", "ctrl+s", "enter")
+	if got := a.threads.posts[0].Body; got != "first\nsecond\nthird" {
+		t.Fatalf("body = %q", got)
+	}
+	// From the title it moves on to the body, as enter does.
+	press(a, "q", "n", "Another")
+	a.Update(tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift})
+	if !a.compose.onBody {
+		t.Fatal("shift+enter in the title did not move to the body")
+	}
+}
+
+func TestMarkAllRead(t *testing.T) {
+	w := newWorld(t)
+	tom := w.join(t, 1, "tomk")
+	mia := w.join(t, 2, "mia")
+	press(tom, "esc")
+	press(mia, "esc")
+	// Tom posts twice in general and once in ai.
+	press(tom, "n", "One", "tab", "a", "ctrl+s", "n", "Two", "tab", "b", "ctrl+s")
+	press(tom, "b", "j", "enter", "n", "Three", "tab", "c", "ctrl+s")
+	mia.Update(hub.Event{Kind: hub.Thread})
+
+	unread := func() map[string]int {
+		out := map[string]int{}
+		for _, b := range mia.threads.boards {
+			out[b.Slug] = b.Unread
+		}
+		return out
+	}
+	if u := unread(); u["general"] != 2 || u["ai"] != 1 {
+		t.Fatalf("before: unread = %v", u)
+	}
+	// m clears the board on screen and leaves the others.
+	press(mia, "m")
+	if u := unread(); u["general"] != 0 || u["ai"] != 1 {
+		t.Fatalf("after m: unread = %v", u)
+	}
+	mustContain(t, mia, "marked general read")
+	for _, th := range mia.threads.list {
+		if th.Unread {
+			t.Fatalf("thread %q is still unread in the list", th.Title)
+		}
+	}
+	// A reply makes that thread unread again.
+	press(tom, "b", "g", "enter", "enter", "r", "more", "ctrl+s")
+	mia.Update(hub.Event{Kind: hub.Thread, BoardID: mia.threads.board().ID})
+	if u := unread(); u["general"] != 1 {
+		t.Fatalf("after a reply: unread = %v", u)
+	}
+	// M, from the boards list too, clears everything.
+	press(mia, "b", "M")
+	if u := unread(); u["general"] != 0 || u["ai"] != 0 {
+		t.Fatalf("after M: unread = %v", u)
+	}
+	mustContain(t, mia, "marked every board read")
+}
+
+// h and l are left and right everywhere: l goes into a thread and h comes
+// back out of it. Marking a reply helpful is on +.
+func TestHAndLGoInAndOutOfAThread(t *testing.T) {
+	w := newWorld(t)
+	tom := w.join(t, 1, "tomk")
+	mia := w.join(t, 2, "mia")
+	press(tom, "esc", "n", "Question", "tab", "body", "ctrl+s")
+	press(mia, "esc")
+	mia.Update(hub.Event{Kind: hub.Thread, BoardID: mia.threads.board().ID})
+	press(mia, "l", "l")
+	if mia.threads.open == nil {
+		t.Fatal("l did not open the thread")
+	}
+	mustContain(t, mia, "+  mark helpful", "h  back to board")
+	press(mia, "+")
+	if mia.threads.posts[0].Helpful != 1 {
+		t.Fatal("+ did not mark the post helpful")
+	}
+	press(mia, "h")
+	if mia.threads.open != nil || mia.threads.focus != focusList {
+		t.Fatal("h did not come back out to the thread list")
+	}
+	if p, _ := w.st.Posts(context.Background(), mia.me.ID, mia.threads.list[0].ID); p[0].Helpful != 1 {
+		t.Fatal("h changed the helpful mark on its way out")
+	}
+	press(mia, "h")
+	if mia.threads.focus != focusBoards {
+		t.Fatal("a second h did not reach the boards column")
+	}
 }
 
 // The left column is the member's own boards. Everything else is one key
@@ -232,7 +378,7 @@ func TestThreadLifecycle(t *testing.T) {
 
 	// tom opens it, marks the reply helpful and accepts it.
 	tom.Update(hub.Event{Kind: hub.Thread, BoardID: tom.threads.board().ID})
-	press(tom, "enter", "j", "h", "a")
+	press(tom, "enter", "j", "+", "a")
 	mustContain(t, tom, "✓ answer", "1 person found this helpful", "✓ answered")
 	dump(t, "03-thread", tom)
 
@@ -337,7 +483,7 @@ func TestReplyBoxSitsUnderTheThread(t *testing.T) {
 		t.Fatal("reply composer did not open")
 	}
 	// The thread is still on screen above the box, and the frame is intact.
-	mustContain(t, a, "general › Inline reply", "First post body.", "reply ›", "ctrl+s send")
+	mustContain(t, a, "general › Inline reply", "First post body.", "reply to the thread ›", "ctrl+s send")
 	lines := strings.Split(screen(a), "\n")
 	if len(lines) != a.h {
 		t.Fatalf("%d lines, want %d", len(lines), a.h)
@@ -383,6 +529,133 @@ func TestBodyRowsArePaintedEdgeToEdge(t *testing.T) {
 			if !strings.HasPrefix(rest, sgrPage) && !strings.HasPrefix(rest, sgrSel) && !strings.HasPrefix(rest, sgrReset) {
 				t.Fatalf("body row %d drops its background mid-row: %q", i, rest)
 			}
+		}
+	}
+}
+
+// Posts in an open thread are divided by a faint rule: one between each
+// pair, none under the last.
+func TestPostsAreDividedByARule(t *testing.T) {
+	w := newWorld(t)
+	a := w.join(t, 1, "tomk")
+	press(a, "esc", "n", "Rules", "tab", "first post", "ctrl+s", "enter")
+	rules := func() (n int) {
+		lines, _ := a.threads.layout(a, 80)
+		for _, l := range lines {
+			if strings.HasPrefix(ansi.Strip(l), strings.Repeat("─", 80)) {
+				n++
+			}
+		}
+		return n
+	}
+	if got := rules(); got != 0 {
+		t.Fatalf("one post, %d rules, want 0", got)
+	}
+	press(a, "r", "second post", "ctrl+s", "r", "third post", "ctrl+s")
+	if got := rules(); got != 2 {
+		t.Fatalf("three posts, %d rules, want 2", got)
+	}
+	// The rule is the line color, not text color, and has no cursor mark.
+	lines, starts := a.threads.layout(a, 80)
+	rule := lines[starts[1]-1]
+	if !strings.Contains(rule, "46;54;69") || strings.Contains(rule, "▌") {
+		t.Fatalf("rule is not a plain faint line: %q", rule)
+	}
+	dump(t, "10-thread-rules", a)
+}
+
+// Replies chain: r answers the selected post, at any depth, and each reply
+// sits under the one it answers.
+func TestRepliesNestAsDeepAsTheConversationGoes(t *testing.T) {
+	w := newWorld(t)
+	tom := w.join(t, 1, "tomk")
+	mia := w.join(t, 2, "mia")
+	press(tom, "esc", "n", "Nesting", "tab", "opening", "ctrl+s", "enter")
+	press(mia, "esc")
+	mia.Update(hub.Event{Kind: hub.Thread, BoardID: mia.threads.board().ID})
+	press(mia, "l", "l")
+	sync := func() {
+		for _, a := range []*App{tom, mia} {
+			a.Update(hub.Event{Kind: hub.Thread, BoardID: a.threads.board().ID, ThreadID: a.threads.open.ID})
+		}
+	}
+	shape := func(a *App) string {
+		var out []string
+		for i, p := range a.threads.posts {
+			out = append(out, fmt.Sprintf("%d:%s", a.threads.depth[i], p.Body))
+		}
+		return strings.Join(out, " ")
+	}
+
+	// Two replies to the thread, then a chain under the first.
+	press(tom, "r", "a", "ctrl+s") // cursor was on the opening post
+	press(tom, "R", "b", "ctrl+s") // R: the thread, though the cursor is on a
+	sync()
+	if got := shape(mia); got != "0:opening 1:a 1:b" {
+		t.Fatalf("flat replies = %q", got)
+	}
+	press(mia, "j") // on a
+	mustContain(t, mia, "r  reply to this post", "R  reply to the thread")
+	press(mia, "r")
+	mustContain(t, mia, "reply to @tomk ›")
+	press(mia, "a1", "ctrl+s")
+	if mia.threads.post().Body != "a1" {
+		t.Fatalf("after replying the cursor is on %q, want the new reply", mia.threads.post().Body)
+	}
+	press(mia, "r", "a1x", "ctrl+s", "r", "a1xy", "ctrl+s") // each answers the one before
+	sync()
+	want := "0:opening 1:a 2:a1 3:a1x 4:a1xy 1:b"
+	if got := shape(mia); got != want {
+		t.Fatalf("mia sees %q, want %q", got, want)
+	}
+	if got := shape(tom); got != want {
+		t.Fatalf("tom sees %q, want %q", got, want)
+	}
+
+	// Each level is pushed further right, and a nested reply names its parent.
+	lines, starts := mia.threads.layout(mia, 100)
+	col := func(i int) int {
+		body := string([]rune(ansi.Strip(lines[starts[i]+1]))[2:]) // the body line, past the cursor mark
+		return len(body) - len(strings.TrimLeft(body, " "))
+	}
+	for i := 1; i <= 4; i++ {
+		if col(i) <= col(i-1) {
+			t.Fatalf("post %d is not indented past its parent: %d vs %d", i, col(i), col(i-1))
+		}
+	}
+	if col(5) != col(1) {
+		t.Fatalf("a reply to the thread should line up with the other one: %d vs %d", col(5), col(1))
+	}
+	if head := ansi.Strip(lines[starts[3]]); !strings.Contains(head, "↳ @mia") {
+		t.Fatalf("a nested reply does not name who it answers: %q", head)
+	}
+	if head := ansi.Strip(lines[starts[1]]); strings.Contains(head, "↳") {
+		t.Fatalf("a reply to the thread should not point at anyone: %q", head)
+	}
+
+	// A reply landing above the cursor does not move it off its post.
+	press(tom, "g", "j", "j") // tom is on a1
+	if tom.threads.post().Body != "a1" {
+		t.Fatalf("tom is on %q", tom.threads.post().Body)
+	}
+	press(mia, "g", "j", "r", "a2", "ctrl+s") // mia answers a
+	sync()
+	if tom.threads.post().Body != "a1" {
+		t.Fatalf("a new reply moved tom's cursor to %q", tom.threads.post().Body)
+	}
+	if got := shape(tom); got != "0:opening 1:a 2:a1 3:a1x 4:a1xy 2:a2 1:b" {
+		t.Fatalf("after a2: %q", got)
+	}
+	dump(t, "11-nested-replies", mia)
+
+	// Very deep chains stop moving right and still fit a narrow terminal.
+	for range 12 {
+		press(mia, "G", "k", "r", "deeper", "ctrl+s")
+	}
+	mia.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	for i, l := range strings.Split(screen(mia), "\n") {
+		if got := ansi.StringWidth(l); got != 80 {
+			t.Fatalf("line %d is %d wide, want 80", i, got)
 		}
 	}
 }
