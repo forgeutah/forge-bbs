@@ -18,7 +18,8 @@ const (
 	stopMentor
 	stopPair
 	stopTalk
-	stopCount = stopTalk + 1
+	stopIntro
+	stopCount = stopIntro + 1
 )
 
 // profileForm edits the member's own profile. On a first connection it is
@@ -28,6 +29,7 @@ type profileForm struct {
 	first  bool
 	inputs [3]textinput.Model // handle, helps, learning
 	toggle [3]bool            // mentor, pair, talk
+	intro  bool               // play the login animation
 	field  int
 }
 
@@ -37,7 +39,7 @@ var (
 )
 
 func newProfileForm(m *store.Member, first bool) *profileForm {
-	f := &profileForm{first: first, toggle: [3]bool{m.OpenMentor, m.OpenPair, m.OpenTalk}}
+	f := &profileForm{first: first, toggle: [3]bool{m.OpenMentor, m.OpenPair, m.OpenTalk}, intro: !m.IntroOff}
 	values := [3]string{m.Handle, m.Helps, m.Learning}
 	hints := [3]string{"how people @ you", "go, postgres, distributed systems", "rust, ml infra"}
 	for i := range f.inputs {
@@ -98,12 +100,17 @@ func (f *profileForm) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 	case "shift+tab", "up":
 		return f.move(-1)
 	case "enter":
-		if f.field == stopTalk {
+		if f.field == stopCount-1 {
 			return f.save(a)
 		}
 		return f.move(1)
 	}
 	switch {
+	case f.field == stopIntro:
+		if key == "space" {
+			f.intro = !f.intro
+		}
+		return nil
 	case f.field >= stopMentor:
 		if key == "space" {
 			f.toggle[f.field-stopMentor] = !f.toggle[f.field-stopMentor]
@@ -121,6 +128,7 @@ func (f *profileForm) save(a *App) tea.Cmd {
 		OpenMentor: f.toggle[0],
 		OpenPair:   f.toggle[1],
 		OpenTalk:   f.toggle[2],
+		IntroOff:   !f.intro,
 	})
 	if err != nil {
 		a.fail(err)
@@ -185,7 +193,21 @@ func (f *profileForm) fields() []string {
 		}
 		row += "   "
 	}
-	return append(lines, row)
+	box := "[ ] "
+	if f.intro {
+		box = "[x] "
+	}
+	item := box + "play the animation when I connect"
+	label := sDim.Render("  " + fit("Login intro", 18))
+	switch {
+	case f.field == stopIntro:
+		item = sFlame.Underline(true).Render(item)
+	case f.intro:
+		item = sStrong.Render(item)
+	default:
+		item = sDim.Render(item)
+	}
+	return append(lines, row, "    "+label+item)
 }
 
 func (f *profileForm) view(a *App) (string, []hint, string) {

@@ -803,3 +803,39 @@ func TestThreadsAndRepliesAreLive(t *testing.T) {
 	bt.send("\x13")
 	at.expect("reply seen in the open thread")
 }
+
+// With the intro on, a member sees it play over SSH and then lands on the
+// app without pressing anything.
+func TestLoginIntroPlaysThenHandsOver(t *testing.T) {
+	proxy := newFakeProxy(t)
+	cfg := proxy.config()
+	cfg.Intro = true
+	addr, _ := startServer(t, cfg)
+	alice := newSigner(t)
+	proxy.link(alice.PublicKey(), 42, "Alice")
+
+	client, err := dial(t, addr, "alice", gossh.PublicKeys(alice))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	term := openTerminal(t, client)
+	term.expect("any key skip")
+	term.expect("1 online")
+	term.expect("Signed in as Alice")
+
+	// A second connection skips it with a key.
+	again, err := dial(t, addr, "alice", gossh.PublicKeys(alice))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	t2 := openTerminal(t, again)
+	t2.expect("any key skip")
+	started := time.Now()
+	t2.send(" ")
+	t2.expect("Signed in as Alice")
+	if took := time.Since(started); took > 1500*time.Millisecond {
+		t.Fatalf("a key did not skip the intro: the app took %v to appear", took)
+	}
+}
