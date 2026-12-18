@@ -692,6 +692,14 @@ func (s *Store) MarkRead(ctx context.Context, threadID, memberID int64) error {
 	return err
 }
 
+// MarkBoardRead marks every thread on one board read for the member, or on
+// every board when boardID is zero.
+func (s *Store) MarkBoardRead(ctx context.Context, boardID, memberID int64) error {
+	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO thread_reads (thread_id, member_id, last_post_id)
+		SELECT id, ?1, last_post_id FROM threads WHERE ?2 = 0 OR board_id = ?2`, memberID, boardID)
+	return err
+}
+
 // ToggleHelpful flips the member's helpful mark on a post. You cannot mark
 // your own post.
 func (s *Store) ToggleHelpful(ctx context.Context, postID, memberID int64) error {

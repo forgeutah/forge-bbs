@@ -83,8 +83,15 @@ func (t *threadsView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 	case "q":
 		return tea.Quit
 	case "b":
-		t.dir, t.di = true, t.bi
-		a.reloadBoards()
+		t.openDir(a)
+		return nil
+	case "m":
+		if b := t.board(); b != nil {
+			t.markRead(a, b)
+		}
+		return nil
+	case "M":
+		t.markRead(a, nil)
 		return nil
 	case "n":
 		if b := t.board(); b != nil {
@@ -151,6 +158,30 @@ func (t *threadsView) moveBoard(a *App, d int) {
 	a.reloadThreads()
 }
 
+// openDir shows the all-boards directory, with the cursor on the board
+// that was on screen.
+func (t *threadsView) openDir(a *App) {
+	t.open, t.posts = nil, nil
+	t.dir, t.di = true, t.bi
+	a.reloadBoards()
+}
+
+// markRead marks every thread on b read, or on every board when b is nil.
+func (t *threadsView) markRead(a *App, b *store.Board) {
+	var id int64
+	what := "every board"
+	if b != nil {
+		id, what = b.ID, b.Slug
+	}
+	if err := a.st.MarkBoardRead(a.ctx, id, a.me.ID); err != nil {
+		a.fail(err)
+		return
+	}
+	a.reloadBoards()
+	a.reloadThreads()
+	a.say("marked %s read", what)
+}
+
 // updateDir handles keys in the all-boards directory.
 func (t *threadsView) updateDir(a *App, msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
@@ -164,6 +195,12 @@ func (t *threadsView) updateDir(a *App, msg tea.KeyPressMsg) tea.Cmd {
 		t.di = 0
 	case "G", "end":
 		t.di = len(t.boards) - 1
+	case "m":
+		if t.di < len(t.boards) {
+			t.markRead(a, t.boards[t.di])
+		}
+	case "M":
+		t.markRead(a, nil)
 	case "space", "x":
 		if t.di < len(t.boards) {
 			b := t.boards[t.di]
@@ -286,13 +323,13 @@ func (t *threadsView) viewDir(a *App) (string, []hint, string) {
 			cols = append(cols, column(pl, pw, h))
 		}
 	}
-	hints := []hint{{"j/k", "move"}, {"space", "join or leave"}, {"enter", "open board"}, {"q", "back"}}
+	hints := []hint{{"j/k", "move"}, {"space", "join or leave"}, {"enter", "open board"}, {"m", "mark read"}, {"q", "back"}}
 	return joinCols(h, cols...), hints, where
 }
 
 func (t *threadsView) updateOpen(a *App, msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
-	case "q", "esc", "left", "backspace":
+	case "q", "esc", "left", "h", "backspace":
 		t.open, t.posts = nil, nil
 		a.reloadThreads()
 	case "j", "down":
@@ -313,7 +350,7 @@ func (t *threadsView) updateOpen(a *App, msg tea.KeyPressMsg) tea.Cmd {
 		t.pi = len(t.posts) - 1
 		t.keepVisible(a)
 		return a.compose.focus()
-	case "h":
+	case "+", "=":
 		if p := t.post(); p != nil {
 			if err := a.st.ToggleHelpful(a.ctx, p.ID, a.me.ID); err != nil {
 				a.fail(err)
@@ -482,7 +519,7 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 		cols = append(cols, column(pl, pw, h))
 	}
 
-	hints := []hint{{"j/k", "move"}, {"enter", "open"}, {"n", "new thread"}, {"b", "all boards"}}
+	hints := []hint{{"j/k", "move"}, {"enter", "open"}, {"n", "new thread"}, {"b", "all boards"}, {"m", "mark read"}}
 	if t.focus == focusBoards {
 		hints = append(hints, hint{"space", "join/leave"})
 	} else {
@@ -602,7 +639,7 @@ func (t *threadsView) viewOpen(a *App) (string, []hint, string) {
 	cols := [][]string{column(ml, mainW, h)}
 	if railW > 0 {
 		rl := []string{" " + sLabel.Render("ACTIONS")}
-		for _, k := range [][2]string{{"r", "reply"}, {"h", "mark helpful"}, {"a", "accept as answer"}, {"q", "back to board"}} {
+		for _, k := range [][2]string{{"r", "reply"}, {"+", "mark helpful"}, {"a", "accept as answer"}, {"h", "back to board"}} {
 			rl = append(rl, " "+sStrong.Render(k[0])+"  "+sText.Render(k[1]))
 		}
 		rl = append(rl, "", " "+sLabel.Render("IN THIS THREAD"))
@@ -619,6 +656,6 @@ func (t *threadsView) viewOpen(a *App) (string, []hint, string) {
 		}
 		cols = append(cols, column(rl, railW, h))
 	}
-	hints := []hint{{"j/k", "next reply"}, {"r", "reply"}, {"h", "helpful"}, {"a", "accept answer"}, {"q", "back"}}
+	hints := []hint{{"j/k", "next reply"}, {"r", "reply"}, {"+", "helpful"}, {"a", "accept answer"}, {"h", "back"}}
 	return joinCols(h, cols...), hints, th.BoardSlug + " › " + th.Title
 }

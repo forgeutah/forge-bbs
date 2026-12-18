@@ -103,6 +103,16 @@ func (c *composer) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 			c.onBody = true
 			return c.focus()
 		}
+	case "shift+enter", "alt+enter", "ctrl+j":
+		// A new line, for hands used to chat apps where plain enter sends.
+		// Plain enter does the same here. Many terminals send shift+enter
+		// as plain enter, which is why the others are accepted too.
+		if !c.onBody {
+			c.onBody = true
+			return c.focus()
+		}
+		c.body.InsertString("\n")
+		return nil
 	}
 	return c.passthrough(msg)
 }
