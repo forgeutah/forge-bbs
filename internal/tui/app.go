@@ -1,0 +1,408 @@
+// Package tui is the Bubble Tea program each SSH session runs: threads, chat
+// and people, on top of the shared store and hub.
+package tui
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/forgeutah/forge-bbs/internal/hub"
+	"github.com/forgeutah/forge-bbs/internal/store"
+)
+
+type tab int
+
+const (
+	tabThreads tab = iota
+	tabChat
+	tabPeople
+)
+
+var tabNames = []string{"threads", "chat", "people"}
+
+// App is one session's state.
+type App struct {
+	ctx context.Context
+	st  *store.Store
+	hub *hub.Hub
+	me  *store.Member
+	now func() time.Time
+
+	w, h  int
+	tab   tab
+	help  bool
+	flash string
+	isErr bool
+
+	profile *profileForm
+	compose *composer
+
+	threads threadsView
+	chat    chatView
+	people  peopleView
+}
+
+// New builds the program model for one member's session.
+func New(ctx context.Context, st *store.Store, h *hub.Hub, me *store.Member, width, height int) *App {
+	a := &App{ctx: ctx, st: st, hub: h, me: me, now: time.Now, w: width, h: height}
+	a.chat.init()
+	a.people.init()
+	a.reloadBoards()
+	a.reloadThreads()
+	a.chat.buildRooms(a.threads.boards)
+	a.reloadChat()
+	a.reloadPeople()
+	if !me.Onboarded {
+		a.profile = newProfileForm(me, a.threads.boards, true)
+	}
+	return a
+}
+
+// Init implements tea.Model.
+func (a *App) Init() tea.Cmd { return nil }
+
+func (a *App) fail(err error) {
+	if err != nil {
+		a.flash, a.isErr = err.Error(), true
+	}
+}
+
+func (a *App) say(format string, args ...any) {
+	a.flash, a.isErr = fmt.Sprintf(format, args...), false
+}
+
+// bodyH is the height available for a screen: everything but the top bar,
+// the blank row under it, and the status bar.
+func (a *App) bodyH() int { return max(a.h-3, 3) }
+
+// Update implements tea.Model.
+func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch msg := msg.(type) {
+	case tea.WindowSizeMsg:
+		a.w, a.h = msg.Width, msg.Height
+		a.threads.keepVisible(a)
+		return a, nil
+	case hub.Event:
+		a.onEvent(msg)
+		return a, nil
+	case tea.KeyPressMsg:
+		if msg.String() == "ctrl+c" {
+			return a, tea.Quit
+		}
+		a.flash = ""
+		switch {
+		case a.profile != nil:
+			return a, a.profile.update(a, msg)
+		case a.compose != nil:
+			return a, a.compose.update(a, msg)
+		case a.help:
+			a.help = false
+			return a, nil
+		}
+		// Text inputs own the keyboard while focused.
+		if a.tab == tabChat && a.chat.typing {
+			return a, a.chat.updateTyping(a, msg)
+		}
+		if a.tab == tabPeople && a.people.filtering {
+			return a, a.people.updateFilter(a, msg)
+		}
+		switch msg.String() {
+		case "?":
+			a.help = true
+			return a, nil
+		case "1":
+			a.tab = tabThreads
+			return a, nil
+		case "2":
+			a.tab = tabChat
+			a.reloadChat()
+			return a, a.chat.focus()
+		case "3":
+			a.tab = tabPeople
+			a.reloadPeople()
+			return a, nil
+		}
+		switch a.tab {
+		case tabThreads:
+			return a, a.threads.update(a, msg)
+		case tabChat:
+			return a, a.chat.update(a, msg)
+		case tabPeople:
+			return a, a.people.update(a, msg)
+		}
+	default:
+		// Cursor blink and paste messages for whichever input is live.
+		switch {
+		case a.profile != nil:
+			return a, a.profile.passthrough(msg)
+		case a.compose != nil:
+			return a, a.compose.passthrough(msg)
+		case a.tab == tabChat && a.chat.typing:
+			return a, a.chat.passthrough(msg)
+		case a.tab == tabPeople && a.people.filtering:
+			return a, a.people.passthrough(msg)
+		}
+	}
+	return a, nil
+}
+
+// onEvent reacts to something another session did.
+func (a *App) onEvent(e hub.Event) {
+	switch e.Kind {
+	case hub.Chat:
+		if a.tab == tabChat && a.chat.room().key == e.Room {
+			a.reloadChat()
+		} else if e.MemberID != a.me.ID {
+			a.chat.unread[e.Room]++
+		}
+	case hub.Thread:
+		a.reloadBoards()
+		if b := a.threads.board(); b != nil && b.ID == e.BoardID {
+			a.reloadThreads()
+		}
+		if a.threads.open != nil && a.threads.open.ID == e.ThreadID {
+			a.reloadPosts()
+		}
+	case hub.Profile:
+		a.reloadPeople()
+	}
+}
+
+// View implements tea.Model.
+func (a *App) View() tea.View {
+	var body string
+	var hints []hint
+	where := ""
+	switch {
+	case a.w < 60 || a.h < 12:
+		body = sDim.Render("forge-bbs needs a terminal of at least 60 x 12.")
+	case a.profile != nil:
+		body, hints, where = a.profile.view(a)
+	case a.help:
+		body, hints, where = a.helpView()
+	case a.compose != nil:
+		body, hints, where = a.compose.view(a)
+	case a.tab == tabThreads:
+		body, hints, where = a.threads.view(a)
+	case a.tab == tabChat:
+		body, hints, where = a.chat.view(a)
+	default:
+		body, hints, where = a.people.view(a)
+	}
+	lines := strings.Split(body, "\n")
+	out := make([]string, 0, a.h)
+	out = append(out, a.topBar(), paint(strings.Repeat(" ", a.w))) // one row of air under the menu
+	for _, l := range column(lines, a.w, a.bodyH()) {
+		out = append(out, paint(l))
+	}
+	out = append(out, a.statusBar(hints, where))
+	v := tea.NewView(strings.Join(out, "\n"))
+	v.AltScreen = true
+	// Ask the terminal for the Forge ground too, so resizes and margins
+	// match. Every cell is painted anyway for terminals that ignore this.
+	v.BackgroundColor = cInk1
+	v.ForegroundColor = cText
+	v.WindowTitle = "forge utah"
+	return v
+}
+
+func (a *App) topBar() string {
+	var b strings.Builder
+	b.WriteString(sBrand.Render(" forge utah "))
+	for i, name := range tabNames {
+		label := fmt.Sprintf("%d %s", i+1, name)
+		if tab(i) == a.tab {
+			b.WriteString(sBar.Render(" ") + sTabOn.Render(label) + sBar.Render(" "))
+		} else {
+			if tab(i) == tabChat {
+				if n := a.chat.totalUnread(); n > 0 {
+					label += fmt.Sprintf(" (%d)", n)
+				}
+			}
+			b.WriteString(sBar.Render(" " + label + " "))
+		}
+	}
+	left := b.String()
+	right := sBar.Foreground(cGreen).Render("●") + sBar.Render(fmt.Sprintf(" %d online · @%s ", len(a.hub.Online()), a.me.Handle))
+	gap := a.w - lipWidth(left) - lipWidth(right)
+	if gap < 0 {
+		return fitBar(left, a.w)
+	}
+	return left + sBar.Render(strings.Repeat(" ", gap)) + right
+}
+
+type hint struct{ key, label string }
+
+func (a *App) statusBar(hints []hint, where string) string {
+	if a.flash != "" {
+		style := sBar
+		if a.isErr {
+			style = sBar.Foreground(cEmber).Bold(true)
+		}
+		return fitBar(style.Render(" "+a.flash), a.w)
+	}
+	var b strings.Builder
+	b.WriteString(sBar.Render(" "))
+	for _, h := range hints {
+		b.WriteString(sBarKey.Render(h.key) + sBar.Render(" "+h.label+"  "))
+	}
+	left := b.String()
+	right := sBar.Render(where + " ")
+	gap := a.w - lipWidth(left) - lipWidth(right)
+	if gap < 1 {
+		return fitBar(left, a.w)
+	}
+	return left + sBar.Render(strings.Repeat(" ", gap)) + right
+}
+
+func (a *App) helpView() (string, []hint, string) {
+	rows := [][2]string{
+		{"1 2 3", "switch between threads, chat and people"},
+		{"j / k", "move down and up (arrow keys work too)"},
+		{"enter", "open the selected board, thread or person"},
+		{"q or esc", "go back; q on a top-level screen quits"},
+		{"", ""},
+		{"threads", ""},
+		{"space", "join or leave the selected board"},
+		{"n", "start a thread on this board"},
+		{"r", "reply to the open thread"},
+		{"h", "mark the selected reply helpful"},
+		{"a", "accept the selected reply as the answer (your threads)"},
+		{"", ""},
+		{"chat", ""},
+		{"enter", "send; esc leaves the input so the keys below work"},
+		{"j / k", "switch rooms"},
+		{"v then t", "select messages and turn them into a thread"},
+		{"", ""},
+		{"people", ""},
+		{"/", "filter by handle, name, or skill"},
+		{"e", "edit your profile"},
+	}
+	lines := []string{"", sStrong.Render("  forge-bbs keys"), ""}
+	for _, r := range rows {
+		switch {
+		case r[0] == "":
+			lines = append(lines, "")
+		case r[1] == "":
+			lines = append(lines, "  "+sLabel.Render(strings.ToUpper(r[0])))
+		default:
+			lines = append(lines, "  "+sStrong.Render(fit(r[0], 12))+sText.Render(r[1]))
+		}
+	}
+	return strings.Join(lines, "\n"), []hint{{"any key", "close"}}, "help"
+}
+
+// ---------------------------------------------------------------- loaders
+
+func (a *App) reloadBoards() {
+	boards, err := a.st.Boards(a.ctx, a.me.ID)
+	if err != nil {
+		a.fail(err)
+		return
+	}
+	a.threads.boards = boards
+	a.threads.bi = clamp(a.threads.bi, 0, len(boards)-1)
+}
+
+func (a *App) reloadThreads() {
+	b := a.threads.board()
+	if b == nil {
+		a.threads.list = nil
+		return
+	}
+	// Keep the cursor on the same thread when the list reorders under it.
+	var keep int64
+	if t := a.threads.current(); t != nil {
+		keep = t.ID
+	}
+	list, err := a.st.Threads(a.ctx, a.me.ID, b.ID)
+	if err != nil {
+		a.fail(err)
+		return
+	}
+	a.threads.list = list
+	a.threads.ti = clamp(a.threads.ti, 0, len(list)-1)
+	for i, t := range list {
+		if t.ID == keep {
+			a.threads.ti = i
+		}
+	}
+	a.reloadPreview()
+}
+
+func (a *App) reloadPreview() {
+	a.threads.preview = nil
+	if t := a.threads.current(); t != nil {
+		posts, err := a.st.Posts(a.ctx, a.me.ID, t.ID)
+		if err != nil {
+			a.fail(err)
+			return
+		}
+		a.threads.preview = posts
+	}
+}
+
+func (a *App) reloadPosts() {
+	t := a.threads.open
+	if t == nil {
+		return
+	}
+	fresh, err := a.st.Thread(a.ctx, a.me.ID, t.ID)
+	if err != nil {
+		a.fail(err)
+		return
+	}
+	posts, err := a.st.Posts(a.ctx, a.me.ID, t.ID)
+	if err != nil {
+		a.fail(err)
+		return
+	}
+	a.threads.open, a.threads.posts = fresh, posts
+	a.threads.pi = clamp(a.threads.pi, 0, len(posts)-1)
+	a.fail(a.st.MarkRead(a.ctx, t.ID, a.me.ID))
+	a.threads.keepVisible(a)
+}
+
+func (a *App) reloadChat() {
+	msgs, err := a.st.Chat(a.ctx, a.chat.room().key, 200)
+	if err != nil {
+		a.fail(err)
+		return
+	}
+	a.chat.msgs = msgs
+	a.chat.unread[a.chat.room().key] = 0
+}
+
+func (a *App) reloadPeople() {
+	list, err := a.st.Members(a.ctx, a.people.filter.Value())
+	if err != nil {
+		a.fail(err)
+		return
+	}
+	a.people.list = list
+	a.people.idx = clamp(a.people.idx, 0, len(list)-1)
+	a.people.countHelpers(a.me)
+	a.people.loadStats(a)
+}
+
+// closeCompose drops the composer and gives the thread view its rows back.
+func (a *App) closeCompose() {
+	a.compose = nil
+	a.threads.reserve = 0
+	a.threads.keepVisible(a)
+}
+
+// reloadMe refreshes the session's own member row after a profile edit.
+func (a *App) reloadMe() {
+	me, err := a.st.Member(a.ctx, a.me.ID)
+	if err != nil {
+		a.fail(err)
+		return
+	}
+	a.me = me
+	a.hub.Rename(me.ID, me.Handle)
+}

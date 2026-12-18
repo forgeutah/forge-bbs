@@ -1,0 +1,333 @@
+package tui
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+	"unicode/utf8"
+
+	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/forgeutah/forge-bbs/internal/hub"
+	"github.com/forgeutah/forge-bbs/internal/store"
+)
+
+// press turns a key name ("j", "enter", "ctrl+s") or literal text into the
+// key messages a terminal would send.
+func press(a *App, keys ...string) {
+	for _, k := range keys {
+		var msg tea.KeyPressMsg
+		switch k {
+		case "enter":
+			msg = tea.KeyPressMsg{Code: tea.KeyEnter}
+		case "esc":
+			msg = tea.KeyPressMsg{Code: tea.KeyEscape}
+		case "tab":
+			msg = tea.KeyPressMsg{Code: tea.KeyTab}
+		case "space":
+			msg = tea.KeyPressMsg{Code: tea.KeySpace, Text: " "}
+		case "ctrl+s":
+			msg = tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}
+		case "ctrl+t":
+			msg = tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl}
+		default:
+			if utf8.RuneCountInString(k) == 1 {
+				r, _ := utf8.DecodeRuneInString(k)
+				msg = tea.KeyPressMsg{Code: r, Text: k}
+			} else {
+				// Literal text: type it one rune at a time.
+				for _, r := range k {
+					a.Update(tea.KeyPressMsg{Code: r, Text: string(r)})
+				}
+				continue
+			}
+		}
+		a.Update(msg)
+	}
+}
+
+func screen(a *App) string { return ansi.Strip(a.View().Content) }
+
+type world struct {
+	st  *store.Store
+	hub *hub.Hub
+}
+
+func newWorld(t *testing.T) *world {
+	t.Helper()
+	st, err := store.Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	return &world{st: st, hub: hub.New()}
+}
+
+// join connects a member and wires hub events straight into their model, the
+// way Program.Send does in the real server (synchronously, for determinism).
+func (w *world) join(t *testing.T, forgeID int64, name string) *App {
+	t.Helper()
+	m, err := w.st.UpsertMember(context.Background(), store.Identity{ForgeUserID: forgeID, Email: name + "@example.com", Name: name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return New(context.Background(), w.st, w.hub, m, 120, 34)
+}
+
+func mustContain(t *testing.T, a *App, want ...string) {
+	t.Helper()
+	s := screen(a)
+	for _, w := range want {
+		if !strings.Contains(s, w) {
+			t.Fatalf("screen is missing %q:\n%s", w, s)
+		}
+	}
+}
+
+func dump(t *testing.T, name string, a *App) {
+	if dir := os.Getenv("FORGE_BBS_SCREENS"); dir != "" {
+		if err := os.WriteFile(dir+"/"+name+".txt", []byte(screen(a)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestFirstConnectionOnboards(t *testing.T) {
+	w := newWorld(t)
+	a := w.join(t, 1, "Dana W")
+	mustContain(t, a, "FORGE UTAH", "✓ 1 identity", "Signed in as Dana W (Dana W@example.com)", "› 2 boards", "[x] general", "[ ] ai", "3 profile", "I can help with")
+	dump(t, "01-welcome", a)
+
+	// Step 2: move to the ai board and join it. Step 3: the profile.
+	a.Update(tea.KeyPressMsg{Code: tea.KeyRight})
+	press(a, "space", "tab", "tab", "go, postgres", "tab", "rust", "tab", "space", "ctrl+s")
+	if a.profile != nil {
+		t.Fatalf("profile form still open: %s", a.flash)
+	}
+	if len(a.chat.rooms) != 3 { // lobby, general, ai
+		t.Fatalf("rooms = %d, want 3 after joining ai on the welcome screen", len(a.chat.rooms))
+	}
+	if !a.me.Onboarded || a.me.Helps != "go, postgres" || a.me.Learning != "rust" || !a.me.OpenMentor {
+		t.Fatalf("profile not saved: %+v", a.me)
+	}
+	mustContain(t, a, "BOARDS", "general", "welcome, @dana.w")
+}
+
+func TestEveryFrameFillsTheTerminal(t *testing.T) {
+	w := newWorld(t)
+	a := w.join(t, 1, "dana")
+	check := func(label string) {
+		t.Helper()
+		lines := strings.Split(screen(a), "\n")
+		if len(lines) != a.h {
+			t.Fatalf("%s: %d lines, want %d", label, len(lines), a.h)
+		}
+		for i, l := range lines {
+			if got := ansi.StringWidth(l); got != a.w {
+				t.Fatalf("%s: line %d is %d wide, want %d: %q", label, i, got, a.w, l)
+			}
+		}
+	}
+	check("welcome")
+	press(a, "esc")
+	check("threads")
+	press(a, "n")
+	check("compose")
+	press(a, "esc", "2")
+	check("chat")
+	press(a, "esc", "3")
+	check("people")
+	press(a, "?")
+	check("help")
+	for _, size := range [][2]int{{80, 24}, {100, 30}, {200, 50}} {
+		a.Update(tea.WindowSizeMsg{Width: size[0], Height: size[1]})
+		press(a, "1")
+		check("threads resized")
+		press(a, "2", "esc")
+		check("chat resized")
+		press(a, "3")
+		check("people resized")
+	}
+}
+
+func TestThreadLifecycle(t *testing.T) {
+	w := newWorld(t)
+	tom := w.join(t, 1, "tomk")
+	mia := w.join(t, 2, "mhale")
+	w.hub.Subscribe(tom.me.ID, tom.me.Handle, func(e hub.Event) {})
+	press(tom, "esc")
+	press(mia, "esc")
+
+	// tom starts a question on the ai board (second in the list).
+	press(tom, "j", "n", "Why is my RAG recall so bad?", "ctrl+t", "tab", "Indexed our docs and the retriever misses pages.", "ctrl+s")
+	if tom.compose != nil {
+		t.Fatalf("composer still open: %s", tom.flash)
+	}
+	mustContain(t, tom, "Why is my RAG recall so bad?", "needs an answer", "0 replies")
+	dump(t, "02-threads", tom)
+
+	// mia sees it as unread once the hub delivers the event.
+	mia.Update(hub.Event{Kind: hub.Thread, BoardID: tom.threads.board().ID})
+	press(mia, "j")
+	mustContain(t, mia, "● Why is my RAG recall so bad?")
+	press(mia, "enter", "enter", "r", "Almost always chunking.\n```\nchunks = split(text)\n```", "ctrl+s")
+	mustContain(t, mia, "Almost always chunking.", "chunks = split(text)", "reply posted")
+
+	// tom opens it, marks the reply helpful and accepts it.
+	tom.Update(hub.Event{Kind: hub.Thread, BoardID: tom.threads.board().ID})
+	press(tom, "enter", "j", "h", "a")
+	mustContain(t, tom, "✓ answer", "1 person found this helpful", "✓ answered")
+	dump(t, "03-thread", tom)
+
+	// mia cannot accept answers on tom's thread.
+	mia.Update(hub.Event{Kind: hub.Thread, BoardID: tom.threads.board().ID, ThreadID: tom.threads.open.ID})
+	press(mia, "j", "a")
+	if !mia.isErr || !strings.Contains(mia.flash, "only the person who started") {
+		t.Fatalf("expected a refusal, got %q", mia.flash)
+	}
+}
+
+func TestChatIsLiveAndTurnsIntoThreads(t *testing.T) {
+	w := newWorld(t)
+	sam := w.join(t, 1, "sam")
+	mia := w.join(t, 2, "mhale")
+	// Deliver hub events synchronously to both models.
+	w.hub = nil
+	deliver := func(e hub.Event) { sam.Update(e); mia.Update(e) }
+	h := hub.New()
+	sam.hub, mia.hub = h, h
+	h.Subscribe(sam.me.ID, sam.me.Handle, func(hub.Event) {})
+	h.Subscribe(mia.me.ID, mia.me.Handle, func(hub.Event) {})
+	press(sam, "esc", "2")
+	press(mia, "esc")
+
+	press(sam, "can pgbouncer do prepared statements in transaction mode?", "enter")
+	deliver(hub.Event{Kind: hub.Chat, Room: lobbyKey, MemberID: sam.me.ID})
+	// mia is on the threads tab, so the chat tab shows an unread count.
+	mustContain(t, mia, "2 chat (1)")
+	press(mia, "2")
+	mustContain(t, mia, "@sam can pgbouncer do prepared statements", "HERE NOW · 2")
+	press(mia, "yes, from 1.21 on", "enter")
+	deliver(hub.Event{Kind: hub.Chat, Room: lobbyKey, MemberID: mia.me.ID})
+	mustContain(t, sam, "@mhale yes, from 1.21 on")
+	dump(t, "04-chat", sam)
+
+	// sam selects both messages and turns them into a thread on general.
+	press(sam, "esc", "v", "k")
+	mustContain(t, sam, "2 selected", "makes a thread in general")
+	dump(t, "05-chat-select", sam)
+	press(sam, "t")
+	if sam.compose == nil {
+		t.Fatalf("composer did not open: %s", sam.flash)
+	}
+	mustContain(t, sam, "new thread in general", "@mhale: yes, from 1.21 on")
+	dump(t, "06-compose", sam)
+	press(sam, "ctrl+s")
+	mustContain(t, sam, "thread posted in general", "can pgbouncer do prepared statements")
+}
+
+func TestPeopleFilterAndProfile(t *testing.T) {
+	w := newWorld(t)
+	jlee := w.join(t, 1, "jlee")
+	press(jlee, "tab", "tab", "rust, go", "tab", "ml infra", "tab", "space", "ctrl+s")
+	priya := w.join(t, 2, "priya")
+	press(priya, "tab", "tab", "ml, writing", "tab", "rust", "ctrl+s")
+
+	press(priya, "3")
+	mustContain(t, priya, "@jlee", "@priya", "people · 2", "You are learning rust. 1 person here can help with it, 1 open to mentoring.")
+	press(priya, "/", "postgres")
+	mustContain(t, priya, "people · 0", "Nobody matches")
+	press(priya, "enter", "esc", "/", "rust", "enter")
+	mustContain(t, priya, "people · 2", "CAN HELP WITH")
+	// People who can help with the filter sort first.
+	if priya.people.list[0].Handle != "jlee" {
+		t.Fatalf("expected jlee first, got %s", priya.people.list[0].Handle)
+	}
+	dump(t, "07-people", priya)
+
+	// Handles must be unique.
+	press(priya, "e")
+	for range "priya" {
+		priya.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
+	}
+	press(priya, "jlee", "ctrl+s")
+	if !priya.isErr || !strings.Contains(priya.flash, "taken") {
+		t.Fatalf("expected handle-taken error, got %q", priya.flash)
+	}
+}
+
+func TestJoiningABoardAddsItsRoom(t *testing.T) {
+	w := newWorld(t)
+	a := w.join(t, 1, "dana")
+	press(a, "esc")
+	if len(a.chat.rooms) != 2 { // lobby + general
+		t.Fatalf("rooms = %d, want 2", len(a.chat.rooms))
+	}
+	press(a, "j", "space")
+	mustContain(t, a, "joined ai")
+	press(a, "2")
+	mustContain(t, a, "YOUR BOARDS", "ai")
+	if len(a.chat.rooms) != 3 {
+		t.Fatalf("rooms = %d, want 3", len(a.chat.rooms))
+	}
+}
+
+func TestReplyBoxSitsUnderTheThread(t *testing.T) {
+	w := newWorld(t)
+	a := w.join(t, 1, "tomk")
+	press(a, "esc", "n", "Inline reply", "tab", "First post body.", "ctrl+s", "enter", "r")
+	if a.compose == nil || !a.compose.reply {
+		t.Fatal("reply composer did not open")
+	}
+	// The thread is still on screen above the box, and the frame is intact.
+	mustContain(t, a, "general › Inline reply", "First post body.", "reply ›", "ctrl+s send")
+	lines := strings.Split(screen(a), "\n")
+	if len(lines) != a.h {
+		t.Fatalf("%d lines, want %d", len(lines), a.h)
+	}
+	for i, l := range lines {
+		if got := ansi.StringWidth(l); got != a.w {
+			t.Fatalf("line %d is %d wide, want %d", i, got, a.w)
+		}
+	}
+	dump(t, "08-reply", a)
+	press(a, "Second post.", "ctrl+s")
+	if a.compose != nil || a.threads.reserve != 0 {
+		t.Fatalf("composer did not close cleanly: reserve=%d flash=%q", a.threads.reserve, a.flash)
+	}
+	mustContain(t, a, "Second post.", "reply posted")
+	// Discarding also gives the rows back.
+	press(a, "r", "esc")
+	if a.threads.reserve != 0 {
+		t.Fatal("reserve not reset after discard")
+	}
+}
+
+// Every painted body row must carry the page background from first cell to
+// last, including across styled runs and selection bars.
+func TestBodyRowsArePaintedEdgeToEdge(t *testing.T) {
+	w := newWorld(t)
+	a := w.join(t, 1, "dana")
+	press(a, "esc")
+	rows := strings.Split(a.View().Content, "\n")
+	for i, row := range rows[1 : len(rows)-1] {
+		if !strings.HasPrefix(row, sgrPage) {
+			t.Fatalf("body row %d does not start with the page background: %q", i, row)
+		}
+		// After any reset that is not the last thing on the row, a
+		// background must be set again before more text is printed.
+		rest := row
+		for {
+			j := strings.Index(rest, sgrReset)
+			if j < 0 || j+len(sgrReset) == len(rest) {
+				break
+			}
+			rest = rest[j+len(sgrReset):]
+			if !strings.HasPrefix(rest, sgrPage) && !strings.HasPrefix(rest, sgrSel) && !strings.HasPrefix(rest, sgrReset) {
+				t.Fatalf("body row %d drops its background mid-row: %q", i, rest)
+			}
+		}
+	}
+}

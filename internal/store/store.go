@@ -1,0 +1,755 @@
+// Package store is the SQLite persistence layer for forge-bbs: members,
+// boards, threads, posts and chat messages.
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// ChatTTL is how long a chat message lives. Chat is the fast lane; anything
+// worth keeping is turned into a thread.
+const ChatTTL = 7 * 24 * time.Hour
+
+// Store wraps the database handle. It is safe for concurrent use: SQLite is
+// opened with a single connection, so writes serialise in database/sql.
+type Store struct {
+	db  *sql.DB
+	now func() time.Time
+}
+
+const schema = `
+CREATE TABLE IF NOT EXISTS members (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    forge_user_id INTEGER NOT NULL UNIQUE,
+    email         TEXT    NOT NULL,
+    name          TEXT    NOT NULL,
+    handle        TEXT    NOT NULL UNIQUE,
+    avatar_url    TEXT    NOT NULL DEFAULT '',
+    slack_user_id TEXT    NOT NULL DEFAULT '',
+    roles         TEXT    NOT NULL DEFAULT '',
+    helps         TEXT    NOT NULL DEFAULT '',
+    learning      TEXT    NOT NULL DEFAULT '',
+    open_mentor   INTEGER NOT NULL DEFAULT 0,
+    open_pair     INTEGER NOT NULL DEFAULT 0,
+    open_talk     INTEGER NOT NULL DEFAULT 0,
+    onboarded     INTEGER NOT NULL DEFAULT 0,
+    created_at    INTEGER NOT NULL,
+    last_seen_at  INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS boards (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    slug        TEXT NOT NULL UNIQUE,
+    about       TEXT NOT NULL DEFAULT '',
+    position    INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS board_members (
+    board_id  INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+    member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    PRIMARY KEY (board_id, member_id)
+);
+CREATE TABLE IF NOT EXISTS threads (
+    id             INTEGER PRIMARY KEY AUTOINCREMENT,
+    board_id       INTEGER NOT NULL REFERENCES boards(id) ON DELETE CASCADE,
+    author_id      INTEGER NOT NULL REFERENCES members(id),
+    title          TEXT    NOT NULL,
+    kind           TEXT    NOT NULL DEFAULT 'discussion',
+    answer_post_id INTEGER,
+    created_at     INTEGER NOT NULL,
+    last_post_at   INTEGER NOT NULL,
+    last_post_id   INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS threads_board ON threads(board_id, last_post_at DESC);
+CREATE TABLE IF NOT EXISTS posts (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    thread_id  INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    author_id  INTEGER NOT NULL REFERENCES members(id),
+    body       TEXT    NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS posts_thread ON posts(thread_id, id);
+CREATE TABLE IF NOT EXISTS post_helpful (
+    post_id   INTEGER NOT NULL REFERENCES posts(id) ON DELETE CASCADE,
+    member_id INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    PRIMARY KEY (post_id, member_id)
+);
+CREATE TABLE IF NOT EXISTS thread_reads (
+    thread_id    INTEGER NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+    member_id    INTEGER NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+    last_post_id INTEGER NOT NULL,
+    PRIMARY KEY (thread_id, member_id)
+);
+CREATE TABLE IF NOT EXISTS chat_messages (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    room       TEXT    NOT NULL,
+    author_id  INTEGER NOT NULL REFERENCES members(id),
+    body       TEXT    NOT NULL,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS chat_room ON chat_messages(room, id);
+`
+
+// seedBoards are created on first start. Meetup boards first, open boards after.
+var seedBoards = []struct{ slug, about string }{
+	{"general", "Everything else. Introductions live here"},
+	{"ai", "AI Utah. Models, evals, agents, what works in production"},
+	{"go", "Utah Go User Group. The language, tooling, and jobs"},
+	{"data-eng", "Utah Data Engineering Meetup (UDEM). Pipelines and warehouses"},
+	{"kubernetes", "Utah Kubernetes. Clusters, operators, platform teams"},
+	{"leadership", "Engineering Leadership Utah. Managing, hiring, staff-plus"},
+	{"women-who-go", "Women Who Go Utah"},
+	{"st-george", "St George Developers. Southern Utah meetups and people"},
+	{"hack-nights", "The Foundry Hack Nights. What to bring, what got built"},
+}
+
+// Open opens (creating if needed) the database at path and applies the schema.
+func Open(path string) (*Store, error) {
+	if path != ":memory:" {
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			return nil, fmt.Errorf("store: create data dir: %w", err)
+		}
+	}
+	db, err := sql.Open(driverName, path)
+	if err != nil {
+		return nil, fmt.Errorf("store: open: %w", err)
+	}
+	// One connection: every statement sees the same pragmas, :memory: works
+	// in tests, and writes never collide.
+	db.SetMaxOpenConns(1)
+	for _, p := range []string{
+		"PRAGMA journal_mode = WAL",
+		"PRAGMA busy_timeout = 5000",
+		"PRAGMA foreign_keys = ON",
+		"PRAGMA synchronous = NORMAL",
+	} {
+		if _, err := db.Exec(p); err != nil {
+			db.Close()
+			return nil, fmt.Errorf("store: %s: %w", p, err)
+		}
+	}
+	if _, err := db.Exec(schema); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("store: schema: %w", err)
+	}
+	s := &Store{db: db, now: time.Now}
+	if err := s.seed(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+
+// Close closes the database.
+func (s *Store) Close() error { return s.db.Close() }
+
+func (s *Store) seed() error {
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM boards`).Scan(&n); err != nil {
+		return fmt.Errorf("store: count boards: %w", err)
+	}
+	if n > 0 {
+		return nil
+	}
+	for i, b := range seedBoards {
+		if _, err := s.db.Exec(`INSERT INTO boards (slug, about, position) VALUES (?, ?, ?)`, b.slug, b.about, i); err != nil {
+			return fmt.Errorf("store: seed board %s: %w", b.slug, err)
+		}
+	}
+	return nil
+}
+
+// ---------------------------------------------------------------- members
+
+// Identity is what forge-proxy tells us about a connecting user.
+type Identity struct {
+	ForgeUserID int64
+	Email       string
+	Name        string
+	AvatarURL   string
+	SlackUserID string
+	Roles       []string
+}
+
+// Member is a person on the BBS.
+type Member struct {
+	ID          int64
+	ForgeUserID int64
+	Email       string
+	Name        string
+	Handle      string
+	Roles       []string
+	Helps       string
+	Learning    string
+	OpenMentor  bool
+	OpenPair    bool
+	OpenTalk    bool
+	Onboarded   bool
+	CreatedAt   time.Time
+	LastSeenAt  time.Time
+}
+
+// IsAdmin reports whether the member carries the forge-proxy admin role.
+func (m *Member) IsAdmin() bool {
+	for _, r := range m.Roles {
+		if r == "admin" {
+			return true
+		}
+	}
+	return false
+}
+
+const memberCols = `id, forge_user_id, email, name, handle, roles, helps, learning, open_mentor, open_pair, open_talk, onboarded, created_at, last_seen_at`
+
+type scanner interface{ Scan(dest ...any) error }
+
+func scanMember(r scanner) (*Member, error) {
+	var m Member
+	var roles string
+	var created, seen int64
+	if err := r.Scan(&m.ID, &m.ForgeUserID, &m.Email, &m.Name, &m.Handle, &roles, &m.Helps, &m.Learning,
+		&m.OpenMentor, &m.OpenPair, &m.OpenTalk, &m.Onboarded, &created, &seen); err != nil {
+		return nil, err
+	}
+	if roles != "" {
+		m.Roles = strings.Split(roles, ",")
+	}
+	m.CreatedAt = time.Unix(created, 0)
+	m.LastSeenAt = time.Unix(seen, 0)
+	return &m, nil
+}
+
+var handleStrip = regexp.MustCompile(`[^a-z0-9._-]+`)
+
+// HandleFrom derives a handle candidate from a display name or email.
+func HandleFrom(name, email string) string {
+	base := strings.ToLower(strings.TrimSpace(name))
+	base = strings.ReplaceAll(base, " ", ".")
+	base = handleStrip.ReplaceAllString(base, "")
+	base = strings.Trim(base, "._-")
+	if base == "" {
+		local, _, _ := strings.Cut(strings.ToLower(email), "@")
+		base = strings.Trim(handleStrip.ReplaceAllString(local, ""), "._-")
+	}
+	if base == "" {
+		base = "member"
+	}
+	if len(base) > 20 {
+		base = base[:20]
+	}
+	return base
+}
+
+// ValidHandle reports whether h is an acceptable handle.
+func ValidHandle(h string) bool {
+	return len(h) >= 2 && len(h) <= 20 && handleStrip.ReplaceAllString(h, "") == h
+}
+
+// UpsertMember creates the member on first sight and refreshes the fields
+// forge-proxy owns (email, name, avatar, roles) on every connection. New
+// members join the general board.
+func (s *Store) UpsertMember(ctx context.Context, id Identity) (*Member, error) {
+	if id.ForgeUserID == 0 {
+		return nil, errors.New("store: identity has no forge user id")
+	}
+	now := s.now().Unix()
+	roles := strings.Join(id.Roles, ",")
+	name := strings.TrimSpace(id.Name)
+	if name == "" {
+		name, _, _ = strings.Cut(id.Email, "@")
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+
+	var memberID int64
+	err = tx.QueryRowContext(ctx, `SELECT id FROM members WHERE forge_user_id = ?`, id.ForgeUserID).Scan(&memberID)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		base := HandleFrom(id.Name, id.Email)
+		handle := base
+		for i := 2; ; i++ {
+			var exists int
+			if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM members WHERE handle = ?`, handle).Scan(&exists); err != nil {
+				return nil, err
+			}
+			if exists == 0 {
+				break
+			}
+			handle = fmt.Sprintf("%s%d", base, i)
+		}
+		res, err := tx.ExecContext(ctx, `INSERT INTO members (forge_user_id, email, name, handle, avatar_url, slack_user_id, roles, created_at, last_seen_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`, id.ForgeUserID, id.Email, name, handle, id.AvatarURL, id.SlackUserID, roles, now, now)
+		if err != nil {
+			return nil, fmt.Errorf("store: insert member: %w", err)
+		}
+		memberID, _ = res.LastInsertId()
+		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO board_members (board_id, member_id)
+			SELECT id, ? FROM boards WHERE slug = 'general'`, memberID); err != nil {
+			return nil, err
+		}
+	case err != nil:
+		return nil, err
+	default:
+		if _, err := tx.ExecContext(ctx, `UPDATE members SET email = ?, name = ?, avatar_url = ?, slack_user_id = ?, roles = ?, last_seen_at = ? WHERE id = ?`,
+			id.Email, name, id.AvatarURL, id.SlackUserID, roles, now, memberID); err != nil {
+			return nil, fmt.Errorf("store: update member: %w", err)
+		}
+	}
+	m, err := scanMember(tx.QueryRowContext(ctx, `SELECT `+memberCols+` FROM members WHERE id = ?`, memberID))
+	if err != nil {
+		return nil, err
+	}
+	return m, tx.Commit()
+}
+
+// Profile is the part of a member they edit themselves.
+type Profile struct {
+	Handle     string
+	Helps      string
+	Learning   string
+	OpenMentor bool
+	OpenPair   bool
+	OpenTalk   bool
+}
+
+// ErrHandleTaken is returned when another member already has the handle.
+var ErrHandleTaken = errors.New("that handle is taken")
+
+// ErrBadHandle is returned for handles outside a-z 0-9 . _ - or the wrong length.
+var ErrBadHandle = errors.New("handles are 2 to 20 characters: a-z, 0-9, dot, dash, underscore")
+
+// SaveProfile stores the member's own profile fields and marks them onboarded.
+func (s *Store) SaveProfile(ctx context.Context, memberID int64, p Profile) error {
+	p.Handle = strings.ToLower(strings.TrimPrefix(strings.TrimSpace(p.Handle), "@"))
+	if !ValidHandle(p.Handle) {
+		return ErrBadHandle
+	}
+	var other int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM members WHERE handle = ? AND id <> ?`, p.Handle, memberID).Scan(&other); err != nil {
+		return err
+	}
+	if other > 0 {
+		return ErrHandleTaken
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE members SET handle = ?, helps = ?, learning = ?, open_mentor = ?, open_pair = ?, open_talk = ?, onboarded = 1 WHERE id = ?`,
+		p.Handle, normTags(p.Helps), normTags(p.Learning), p.OpenMentor, p.OpenPair, p.OpenTalk, memberID)
+	return err
+}
+
+// normTags tidies a comma-separated tag list: lower case, trimmed, no blanks.
+func normTags(s string) string {
+	var out []string
+	for _, t := range strings.Split(s, ",") {
+		if t = strings.ToLower(strings.TrimSpace(t)); t != "" {
+			out = append(out, t)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+// Member returns one member by id.
+func (s *Store) Member(ctx context.Context, id int64) (*Member, error) {
+	return scanMember(s.db.QueryRowContext(ctx, `SELECT `+memberCols+` FROM members WHERE id = ?`, id))
+}
+
+// Members lists members whose handle, name, helps or learning contain filter.
+func (s *Store) Members(ctx context.Context, filter string) ([]*Member, error) {
+	like := "%" + strings.ToLower(strings.TrimSpace(filter)) + "%"
+	rows, err := s.db.QueryContext(ctx, `SELECT `+memberCols+` FROM members
+		WHERE lower(handle) LIKE ? OR lower(name) LIKE ? OR helps LIKE ? OR learning LIKE ?
+		ORDER BY (helps LIKE ?) DESC, last_seen_at DESC LIMIT 500`, like, like, like, like, like)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Member
+	for rows.Next() {
+		m, err := scanMember(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// MemberStats is the "lately" block on a profile.
+type MemberStats struct {
+	Threads int
+	Posts   int
+	Helpful int
+	Boards  []string
+}
+
+// Stats returns activity counts for a member.
+func (s *Store) Stats(ctx context.Context, memberID int64) (MemberStats, error) {
+	var st MemberStats
+	if err := s.db.QueryRowContext(ctx, `SELECT
+		(SELECT COUNT(*) FROM threads WHERE author_id = ?1),
+		(SELECT COUNT(*) FROM posts WHERE author_id = ?1),
+		(SELECT COUNT(*) FROM post_helpful h JOIN posts p ON p.id = h.post_id WHERE p.author_id = ?1)`, memberID).
+		Scan(&st.Threads, &st.Posts, &st.Helpful); err != nil {
+		return st, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT b.slug FROM boards b JOIN board_members bm ON bm.board_id = b.id WHERE bm.member_id = ? ORDER BY b.position`, memberID)
+	if err != nil {
+		return st, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var slug string
+		if err := rows.Scan(&slug); err != nil {
+			return st, err
+		}
+		st.Boards = append(st.Boards, slug)
+	}
+	return st, rows.Err()
+}
+
+// ----------------------------------------------------------------- boards
+
+// Board is a subject area. Threads live in boards; each board has a chat room.
+type Board struct {
+	ID      int64
+	Slug    string
+	About   string
+	Joined  bool
+	Members int
+	Unread  int
+}
+
+// Boards lists every board with the viewer's joined flag and unread thread count.
+func (s *Store) Boards(ctx context.Context, viewerID int64) ([]*Board, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT b.id, b.slug, b.about,
+		EXISTS(SELECT 1 FROM board_members bm WHERE bm.board_id = b.id AND bm.member_id = ?1),
+		(SELECT COUNT(*) FROM board_members bm WHERE bm.board_id = b.id),
+		(SELECT COUNT(*) FROM threads t LEFT JOIN thread_reads r ON r.thread_id = t.id AND r.member_id = ?1
+		   WHERE t.board_id = b.id AND COALESCE(r.last_post_id, 0) < t.last_post_id)
+		FROM boards b ORDER BY b.position, b.slug`, viewerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Board
+	for rows.Next() {
+		var b Board
+		if err := rows.Scan(&b.ID, &b.Slug, &b.About, &b.Joined, &b.Members, &b.Unread); err != nil {
+			return nil, err
+		}
+		out = append(out, &b)
+	}
+	return out, rows.Err()
+}
+
+// SetJoined joins or leaves a board.
+func (s *Store) SetJoined(ctx context.Context, boardID, memberID int64, joined bool) error {
+	if joined {
+		_, err := s.db.ExecContext(ctx, `INSERT OR IGNORE INTO board_members (board_id, member_id) VALUES (?, ?)`, boardID, memberID)
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `DELETE FROM board_members WHERE board_id = ? AND member_id = ?`, boardID, memberID)
+	return err
+}
+
+// ---------------------------------------------------------------- threads
+
+// Thread kinds.
+const (
+	KindDiscussion = "discussion"
+	KindQuestion   = "question"
+	KindShow       = "show"
+)
+
+// Kinds is the cycle order used by the composer.
+var Kinds = []string{KindDiscussion, KindQuestion, KindShow}
+
+// Thread is a titled conversation on a board.
+type Thread struct {
+	ID           int64
+	BoardID      int64
+	BoardSlug    string
+	AuthorID     int64
+	AuthorHandle string
+	Title        string
+	Kind         string
+	AnswerPostID int64
+	Replies      int
+	Unread       bool
+	CreatedAt    time.Time
+	LastPostAt   time.Time
+	LastPostID   int64
+}
+
+// Answered reports whether a reply has been accepted as the answer.
+func (t *Thread) Answered() bool { return t.AnswerPostID != 0 }
+
+const threadSelect = `SELECT t.id, t.board_id, b.slug, t.author_id, m.handle, t.title, t.kind, COALESCE(t.answer_post_id, 0),
+	(SELECT COUNT(*) FROM posts p WHERE p.thread_id = t.id) - 1,
+	COALESCE(r.last_post_id, 0) < t.last_post_id, t.created_at, t.last_post_at, t.last_post_id
+	FROM threads t JOIN boards b ON b.id = t.board_id JOIN members m ON m.id = t.author_id
+	LEFT JOIN thread_reads r ON r.thread_id = t.id AND r.member_id = ?1`
+
+func scanThread(r scanner) (*Thread, error) {
+	var t Thread
+	var created, last int64
+	if err := r.Scan(&t.ID, &t.BoardID, &t.BoardSlug, &t.AuthorID, &t.AuthorHandle, &t.Title, &t.Kind, &t.AnswerPostID,
+		&t.Replies, &t.Unread, &created, &last, &t.LastPostID); err != nil {
+		return nil, err
+	}
+	t.CreatedAt, t.LastPostAt = time.Unix(created, 0), time.Unix(last, 0)
+	return &t, nil
+}
+
+// Threads lists a board's threads, most recently active first.
+func (s *Store) Threads(ctx context.Context, viewerID, boardID int64) ([]*Thread, error) {
+	rows, err := s.db.QueryContext(ctx, threadSelect+` WHERE t.board_id = ?2 ORDER BY t.last_post_at DESC, t.id DESC LIMIT 200`, viewerID, boardID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Thread
+	for rows.Next() {
+		t, err := scanThread(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// Thread returns one thread.
+func (s *Store) Thread(ctx context.Context, viewerID, threadID int64) (*Thread, error) {
+	return scanThread(s.db.QueryRowContext(ctx, threadSelect+` WHERE t.id = ?2`, viewerID, threadID))
+}
+
+// ErrEmpty is returned when a title or body is blank.
+var ErrEmpty = errors.New("nothing to post")
+
+// CreateThread starts a thread with its first post and returns the thread id.
+func (s *Store) CreateThread(ctx context.Context, boardID, authorID int64, title, kind, body string) (int64, error) {
+	title, body = strings.TrimSpace(title), strings.TrimSpace(body)
+	if title == "" || body == "" {
+		return 0, ErrEmpty
+	}
+	switch kind {
+	case KindDiscussion, KindQuestion, KindShow:
+	default:
+		kind = KindDiscussion
+	}
+	now := s.now().Unix()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `INSERT INTO threads (board_id, author_id, title, kind, created_at, last_post_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		boardID, authorID, title, kind, now, now)
+	if err != nil {
+		return 0, fmt.Errorf("store: insert thread: %w", err)
+	}
+	threadID, _ := res.LastInsertId()
+	res, err = tx.ExecContext(ctx, `INSERT INTO posts (thread_id, author_id, body, created_at) VALUES (?, ?, ?, ?)`, threadID, authorID, body, now)
+	if err != nil {
+		return 0, fmt.Errorf("store: insert first post: %w", err)
+	}
+	postID, _ := res.LastInsertId()
+	if _, err := tx.ExecContext(ctx, `UPDATE threads SET last_post_id = ? WHERE id = ?`, postID, threadID); err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO thread_reads (thread_id, member_id, last_post_id) VALUES (?, ?, ?)`, threadID, authorID, postID); err != nil {
+		return 0, err
+	}
+	return threadID, tx.Commit()
+}
+
+// Post is one message in a thread. The first post is the thread's opener.
+type Post struct {
+	ID           int64
+	ThreadID     int64
+	AuthorID     int64
+	AuthorHandle string
+	AuthorHelps  string
+	Body         string
+	Helpful      int
+	MarkedByMe   bool
+	CreatedAt    time.Time
+}
+
+// Posts returns a thread's posts, oldest first.
+func (s *Store) Posts(ctx context.Context, viewerID, threadID int64) ([]*Post, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT p.id, p.thread_id, p.author_id, m.handle, m.helps, p.body,
+		(SELECT COUNT(*) FROM post_helpful h WHERE h.post_id = p.id),
+		EXISTS(SELECT 1 FROM post_helpful h WHERE h.post_id = p.id AND h.member_id = ?1),
+		p.created_at
+		FROM posts p JOIN members m ON m.id = p.author_id WHERE p.thread_id = ?2 ORDER BY p.id`, viewerID, threadID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Post
+	for rows.Next() {
+		var p Post
+		var created int64
+		if err := rows.Scan(&p.ID, &p.ThreadID, &p.AuthorID, &p.AuthorHandle, &p.AuthorHelps, &p.Body, &p.Helpful, &p.MarkedByMe, &created); err != nil {
+			return nil, err
+		}
+		p.CreatedAt = time.Unix(created, 0)
+		out = append(out, &p)
+	}
+	return out, rows.Err()
+}
+
+// Reply adds a post to a thread and returns its id.
+func (s *Store) Reply(ctx context.Context, threadID, authorID int64, body string) (int64, error) {
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return 0, ErrEmpty
+	}
+	now := s.now().Unix()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	res, err := tx.ExecContext(ctx, `INSERT INTO posts (thread_id, author_id, body, created_at) VALUES (?, ?, ?, ?)`, threadID, authorID, body, now)
+	if err != nil {
+		return 0, fmt.Errorf("store: insert reply: %w", err)
+	}
+	postID, _ := res.LastInsertId()
+	if _, err := tx.ExecContext(ctx, `UPDATE threads SET last_post_at = ?, last_post_id = ? WHERE id = ?`, now, postID, threadID); err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR REPLACE INTO thread_reads (thread_id, member_id, last_post_id) VALUES (?, ?, ?)`, threadID, authorID, postID); err != nil {
+		return 0, err
+	}
+	return postID, tx.Commit()
+}
+
+// MarkRead records that the member has seen the thread up to its latest post.
+func (s *Store) MarkRead(ctx context.Context, threadID, memberID int64) error {
+	_, err := s.db.ExecContext(ctx, `INSERT OR REPLACE INTO thread_reads (thread_id, member_id, last_post_id)
+		SELECT id, ?, last_post_id FROM threads WHERE id = ?`, memberID, threadID)
+	return err
+}
+
+// ToggleHelpful flips the member's helpful mark on a post. You cannot mark
+// your own post.
+func (s *Store) ToggleHelpful(ctx context.Context, postID, memberID int64) error {
+	var author int64
+	if err := s.db.QueryRowContext(ctx, `SELECT author_id FROM posts WHERE id = ?`, postID).Scan(&author); err != nil {
+		return err
+	}
+	if author == memberID {
+		return errors.New("you cannot mark your own post helpful")
+	}
+	res, err := s.db.ExecContext(ctx, `DELETE FROM post_helpful WHERE post_id = ? AND member_id = ?`, postID, memberID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		return nil
+	}
+	_, err = s.db.ExecContext(ctx, `INSERT INTO post_helpful (post_id, member_id) VALUES (?, ?)`, postID, memberID)
+	return err
+}
+
+// ErrNotYours is returned when someone other than the thread's author (or an
+// admin) tries to accept an answer.
+var ErrNotYours = errors.New("only the person who started the thread can accept an answer")
+
+// SetAnswer accepts postID as the thread's answer, or clears it when the same
+// post is accepted twice.
+func (s *Store) SetAnswer(ctx context.Context, threadID, postID int64, by *Member) error {
+	var author, current, first int64
+	if err := s.db.QueryRowContext(ctx, `SELECT author_id, COALESCE(answer_post_id, 0), (SELECT MIN(id) FROM posts WHERE thread_id = threads.id) FROM threads WHERE id = ?`, threadID).
+		Scan(&author, &current, &first); err != nil {
+		return err
+	}
+	if author != by.ID && !by.IsAdmin() {
+		return ErrNotYours
+	}
+	if postID == first {
+		return errors.New("pick a reply, not the opening post")
+	}
+	if current == postID {
+		_, err := s.db.ExecContext(ctx, `UPDATE threads SET answer_post_id = NULL WHERE id = ?`, threadID)
+		return err
+	}
+	_, err := s.db.ExecContext(ctx, `UPDATE threads SET answer_post_id = ? WHERE id = ? AND EXISTS(SELECT 1 FROM posts WHERE id = ? AND thread_id = ?)`,
+		postID, threadID, postID, threadID)
+	return err
+}
+
+// ------------------------------------------------------------------- chat
+
+// ChatMessage is one line in a room.
+type ChatMessage struct {
+	ID           int64
+	Room         string
+	AuthorID     int64
+	AuthorHandle string
+	Body         string
+	CreatedAt    time.Time
+}
+
+// Say posts a chat message and returns it.
+func (s *Store) Say(ctx context.Context, room string, authorID int64, body string) (*ChatMessage, error) {
+	body = strings.TrimSpace(strings.ReplaceAll(body, "\n", " "))
+	if body == "" {
+		return nil, ErrEmpty
+	}
+	if len(body) > 2000 {
+		body = body[:2000]
+	}
+	now := s.now()
+	res, err := s.db.ExecContext(ctx, `INSERT INTO chat_messages (room, author_id, body, created_at) VALUES (?, ?, ?, ?)`, room, authorID, body, now.Unix())
+	if err != nil {
+		return nil, fmt.Errorf("store: insert chat: %w", err)
+	}
+	id, _ := res.LastInsertId()
+	var handle string
+	if err := s.db.QueryRowContext(ctx, `SELECT handle FROM members WHERE id = ?`, authorID).Scan(&handle); err != nil {
+		return nil, err
+	}
+	return &ChatMessage{ID: id, Room: room, AuthorID: authorID, AuthorHandle: handle, Body: body, CreatedAt: now}, nil
+}
+
+// Chat returns the most recent messages in a room, oldest first.
+func (s *Store) Chat(ctx context.Context, room string, limit int) ([]*ChatMessage, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT * FROM (SELECT c.id, c.room, c.author_id, m.handle, c.body, c.created_at
+		FROM chat_messages c JOIN members m ON m.id = c.author_id WHERE c.room = ? ORDER BY c.id DESC LIMIT ?) ORDER BY id`, room, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*ChatMessage
+	for rows.Next() {
+		var c ChatMessage
+		var created int64
+		if err := rows.Scan(&c.ID, &c.Room, &c.AuthorID, &c.AuthorHandle, &c.Body, &created); err != nil {
+			return nil, err
+		}
+		c.CreatedAt = time.Unix(created, 0)
+		out = append(out, &c)
+	}
+	return out, rows.Err()
+}
+
+// ExpireChat deletes chat older than ChatTTL and reports how many rows went.
+func (s *Store) ExpireChat(ctx context.Context) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM chat_messages WHERE created_at < ?`, s.now().Add(-ChatTTL).Unix())
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}

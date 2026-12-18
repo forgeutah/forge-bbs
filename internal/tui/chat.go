@@ -1,0 +1,312 @@
+package tui
+
+import (
+	"fmt"
+	"strings"
+
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/forgeutah/forge-bbs/internal/hub"
+	"github.com/forgeutah/forge-bbs/internal/store"
+)
+
+// room is a chat room. Rooms are never created by hand: there is the lobby,
+// and one room per board you have joined.
+type room struct {
+	key     string
+	label   string
+	boardID int64 // 0 for the lobby
+}
+
+const lobbyKey = "lobby"
+
+type chatView struct {
+	rooms  []room
+	ri     int
+	msgs   []*store.ChatMessage
+	input  textinput.Model
+	typing bool
+	unread map[string]int
+
+	selecting bool
+	selFrom   int // first selected message; the selection runs to selTo
+	selTo     int
+}
+
+func (c *chatView) init() {
+	c.input = textinput.New()
+	c.input.Prompt = ""
+	c.input.Placeholder = "say something"
+	c.input.CharLimit = 2000
+	forgeInput(&c.input)
+	c.unread = make(map[string]int)
+	c.rooms = []room{{key: lobbyKey, label: "lobby"}}
+}
+
+func (c *chatView) room() room {
+	if c.ri < 0 || c.ri >= len(c.rooms) {
+		return c.rooms[0]
+	}
+	return c.rooms[c.ri]
+}
+
+// buildRooms rebuilds the room list from the boards the member has joined,
+// keeping the current room selected when it still exists.
+func (c *chatView) buildRooms(boards []*store.Board) {
+	current := c.room().key
+	rooms := []room{{key: lobbyKey, label: "lobby"}}
+	for _, b := range boards {
+		if b.Joined {
+			rooms = append(rooms, room{key: "board:" + b.Slug, label: b.Slug, boardID: b.ID})
+		}
+	}
+	c.rooms, c.ri = rooms, 0
+	for i, r := range rooms {
+		if r.key == current {
+			c.ri = i
+		}
+	}
+}
+
+func (c *chatView) totalUnread() int {
+	n := 0
+	for _, r := range c.rooms {
+		n += c.unread[r.key]
+	}
+	return n
+}
+
+func (c *chatView) focus() tea.Cmd {
+	c.typing, c.selecting = true, false
+	return c.input.Focus()
+}
+
+func (c *chatView) passthrough(msg tea.Msg) tea.Cmd {
+	var cmd tea.Cmd
+	c.input, cmd = c.input.Update(msg)
+	return cmd
+}
+
+func (c *chatView) switchRoom(a *App, d int) {
+	c.ri = clamp(c.ri+d, 0, len(c.rooms)-1)
+	c.selecting = false
+	a.reloadChat()
+}
+
+// updateTyping handles keys while the input has focus.
+func (c *chatView) updateTyping(a *App, msg tea.KeyPressMsg) tea.Cmd {
+	switch msg.String() {
+	case "esc", "tab":
+		c.typing = false
+		c.input.Blur()
+		return nil
+	case "ctrl+n":
+		c.switchRoom(a, 1)
+		return nil
+	case "ctrl+p":
+		c.switchRoom(a, -1)
+		return nil
+	case "enter":
+		text := strings.TrimSpace(c.input.Value())
+		if text == "" {
+			return nil
+		}
+		r := c.room()
+		if _, err := a.st.Say(a.ctx, r.key, a.me.ID, text); err != nil {
+			a.fail(err)
+			return nil
+		}
+		c.input.Reset()
+		a.reloadChat()
+		a.hub.Publish(hub.Event{Kind: hub.Chat, Room: r.key, MemberID: a.me.ID})
+		return nil
+	}
+	return c.passthrough(msg)
+}
+
+// update handles keys while the input does not have focus.
+func (c *chatView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
+	key := msg.String()
+	if c.selecting {
+		switch key {
+		case "esc", "v", "q":
+			c.selecting = false
+		case "k", "up":
+			c.selFrom = clamp(c.selFrom-1, 0, c.selTo)
+		case "j", "down":
+			c.selFrom = clamp(c.selFrom+1, 0, c.selTo)
+		case "t":
+			return c.toThread(a)
+		}
+		return nil
+	}
+	switch key {
+	case "q":
+		return tea.Quit
+	case "enter", "i", "tab":
+		return c.focus()
+	case "j", "down":
+		c.switchRoom(a, 1)
+	case "k", "up":
+		c.switchRoom(a, -1)
+	case "v":
+		if len(c.msgs) == 0 {
+			a.say("nothing to select yet")
+			break
+		}
+		c.selecting = true
+		c.selTo = len(c.msgs) - 1
+		c.selFrom = c.selTo
+	}
+	return nil
+}
+
+// toThread opens the thread composer with the selected messages quoted, on
+// the room's board (general for the lobby).
+func (c *chatView) toThread(a *App) tea.Cmd {
+	r := c.room()
+	var board *store.Board
+	for _, b := range a.threads.boards {
+		if (r.boardID != 0 && b.ID == r.boardID) || (r.boardID == 0 && b.Slug == "general") {
+			board = b
+		}
+	}
+	if board == nil {
+		a.fail(fmt.Errorf("no board to put this thread on"))
+		return nil
+	}
+	var body strings.Builder
+	body.WriteString("From chat in " + r.label + ":\n\n")
+	for _, m := range c.msgs[c.selFrom : c.selTo+1] {
+		fmt.Fprintf(&body, "@%s: %s\n", m.AuthorHandle, m.Body)
+	}
+	title := c.msgs[c.selFrom].Body
+	if len(title) > 80 {
+		title = title[:80]
+	}
+	c.selecting = false
+	a.compose = newThreadComposer(a, board, title, body.String())
+	return a.compose.focus()
+}
+
+// threadBoard names the board a thread made from this room lands on.
+func (c *chatView) threadBoard() string {
+	if r := c.room(); r.boardID != 0 {
+		return r.label
+	}
+	return "general"
+}
+
+func (c *chatView) view(a *App) (string, []hint, string) {
+	h := a.bodyH()
+	rw := 20
+	pw := 0
+	if a.w >= 96 {
+		pw = 22
+	}
+	mw := a.w - rw - 1
+	if pw > 0 {
+		mw -= pw + 1
+	}
+
+	// Rooms.
+	rl := []string{" " + sLabel.Render("EVERYONE")}
+	for i, r := range c.rooms {
+		count := ""
+		if n := c.unread[r.key]; n > 0 {
+			count = fmt.Sprintf("%d", n)
+		}
+		name := fit(" "+r.label, rw-2-len(count))
+		switch {
+		case i == c.ri && !c.typing && !c.selecting:
+			rl = append(rl, cursorRow(sStrong.Render(name)+sFlame.Render(count)+" ", rw))
+		case i == c.ri:
+			rl = append(rl, sFlame.Render("▌")+sStrong.Render(name)+sFlame.Render(count)+" ")
+		default:
+			rl = append(rl, " "+sText.Render(name)+sFlame.Render(count)+" ")
+		}
+		if i == 0 && len(c.rooms) > 1 {
+			rl = append(rl, "", " "+sLabel.Render("YOUR BOARDS"))
+		}
+	}
+	rl = append(rl, "")
+	for _, l := range wrap("Rooms come with boards. Nobody creates them.", rw-2) {
+		rl = append(rl, " "+sDim.Render(l))
+	}
+
+	// Messages, bottom-aligned above the input.
+	r := c.room()
+	head := between(" "+sStrong.Render(r.label), sDim.Render("clears after 7 days "), mw)
+	var ml []string
+	for i, m := range c.msgs {
+		prefix := m.CreatedAt.Format("15:04") + " @" + m.AuthorHandle + " "
+		lines := wrap(prefix+m.Body, mw-2)
+		for j, l := range lines {
+			if j == 0 {
+				rest := strings.TrimPrefix(l, prefix)
+				l = sDim.Render(m.CreatedAt.Format("15:04")) + " " + sCyan.Render("@"+m.AuthorHandle) + " " + sText.Render(rest)
+			} else {
+				l = sText.Render(l)
+			}
+			if c.selecting && i >= c.selFrom && i <= c.selTo {
+				ml = append(ml, cursorRow(" "+l, mw))
+			} else {
+				ml = append(ml, " "+l)
+			}
+		}
+	}
+	if len(c.msgs) == 0 {
+		ml = append(ml, " "+sDim.Render("Quiet in here. Say hello."))
+	}
+	roomH := h - 4
+	if len(ml) > roomH {
+		ml = ml[len(ml)-roomH:]
+	}
+	body := make([]string, 0, h)
+	body = append(body, head, sLine.Render(strings.Repeat("─", mw)))
+	for i := 0; i < roomH-len(ml); i++ {
+		body = append(body, "")
+	}
+	body = append(body, ml...)
+	body = append(body, sLine.Render(strings.Repeat("─", mw)))
+	switch {
+	case c.selecting:
+		n := c.selTo - c.selFrom + 1
+		body = append(body, " "+sStrong.Render(fmt.Sprintf("%d selected", n))+sDim.Render(" · ")+sStrong.Render("k")+sDim.Render(" adds earlier · ")+sStrong.Render("t")+sDim.Render(" makes a thread in ")+sCyan.Render(c.threadBoard()))
+	case c.typing:
+		c.input.SetWidth(max(mw-5, 10))
+		body = append(body, " "+sFlame.Render("›")+" "+c.input.View())
+	default:
+		body = append(body, " "+sDim.Render("› press enter to type"))
+	}
+
+	cols := [][]string{column(rl, rw, h), column(body, mw, h)}
+	if pw > 0 {
+		online := a.hub.Online()
+		pl := []string{" " + sLabel.Render(fmt.Sprintf("HERE NOW · %d", len(online)))}
+		for i, name := range online {
+			if i >= h-6 {
+				pl = append(pl, " "+sDim.Render(fmt.Sprintf("+ %d more", len(online)-i)))
+				break
+			}
+			pl = append(pl, " "+sGreen.Render("●")+" "+sText.Render(name))
+		}
+		pl = append(pl, "")
+		for _, l := range wrap("A back-and-forth worth keeping is a thread. Press esc, then v.", pw-2) {
+			pl = append(pl, " "+sDim.Render(l))
+		}
+		cols = append(cols, column(pl, pw, h))
+	}
+
+	var hints []hint
+	switch {
+	case c.selecting:
+		hints = []hint{{"k/j", "grow/shrink"}, {"t", "to thread"}, {"esc", "cancel"}}
+	case c.typing:
+		hints = []hint{{"enter", "send"}, {"ctrl+n/p", "next/prev room"}, {"esc", "leave input"}}
+	default:
+		hints = []hint{{"enter", "type"}, {"j/k", "rooms"}, {"v", "select"}, {"1 3", "tabs"}, {"q", "quit"}}
+	}
+	return joinCols(h, cols...), hints, "chat › " + r.label
+}

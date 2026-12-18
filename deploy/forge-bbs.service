@@ -1,0 +1,40 @@
+[Unit]
+Description=Forge BBS
+Documentation=https://github.com/forgeutah/forge-bbs
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=forge-bbs
+Group=forge-bbs
+EnvironmentFile=/etc/forge-bbs.env
+ExecStart=/usr/local/bin/forge-bbs
+Restart=always
+RestartSec=2
+# The binary closes sessions and exits within 10s of SIGTERM.
+TimeoutStopSec=15s
+
+# systemd creates /var/lib/forge-bbs owned by the service user. It holds the
+# database and the SSH host key; losing the host key makes every member's
+# ssh client warn that the host changed.
+StateDirectory=forge-bbs
+StateDirectoryMode=0750
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

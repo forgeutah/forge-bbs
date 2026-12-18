@@ -1,0 +1,180 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+)
+
+func open(t *testing.T) *Store {
+	t.Helper()
+	s, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	return s
+}
+
+func member(t *testing.T, s *Store, id int64, name string) *Member {
+	t.Helper()
+	m, err := s.UpsertMember(context.Background(), Identity{ForgeUserID: id, Email: name + "@example.com", Name: name, Roles: []string{"member"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
+func TestUpsertMemberIsStableAndRefreshesProxyFields(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	a := member(t, s, 42, "Alice Smith")
+	if a.Handle != "alice.smith" || a.Onboarded {
+		t.Fatalf("new member = %+v", a)
+	}
+	// Same forge user, new email and roles: same row, same handle.
+	b, err := s.UpsertMember(ctx, Identity{ForgeUserID: 42, Email: "new@example.com", Name: "Alice S", Roles: []string{"admin"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.ID != a.ID || b.Handle != "alice.smith" || b.Email != "new@example.com" || !b.IsAdmin() {
+		t.Fatalf("refreshed member = %+v", b)
+	}
+	// A second person with the same name gets a distinct handle.
+	c := member(t, s, 43, "Alice Smith")
+	if c.Handle != "alice.smith2" {
+		t.Fatalf("handle = %q, want alice.smith2", c.Handle)
+	}
+	// New members are in general.
+	st, err := s.Stats(ctx, a.ID)
+	if err != nil || len(st.Boards) != 1 || st.Boards[0] != "general" {
+		t.Fatalf("boards = %v, err = %v", st.Boards, err)
+	}
+	if _, err := s.UpsertMember(ctx, Identity{Email: "x@example.com"}); err == nil {
+		t.Fatal("identity without a forge user id must be refused")
+	}
+}
+
+func TestProfileRules(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	a, b := member(t, s, 1, "ann"), member(t, s, 2, "bob")
+	if err := s.SaveProfile(ctx, a.ID, Profile{Handle: "@Ann", Helps: " Go ,, Postgres ", Learning: "rust"}); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := s.Member(ctx, a.ID)
+	if got.Handle != "ann" || got.Helps != "go, postgres" || !got.Onboarded {
+		t.Fatalf("saved = %+v", got)
+	}
+	if err := s.SaveProfile(ctx, b.ID, Profile{Handle: "ann"}); !errors.Is(err, ErrHandleTaken) {
+		t.Fatalf("err = %v, want ErrHandleTaken", err)
+	}
+	if err := s.SaveProfile(ctx, b.ID, Profile{Handle: "b"}); !errors.Is(err, ErrBadHandle) {
+		t.Fatalf("err = %v, want ErrBadHandle", err)
+	}
+	if err := s.SaveProfile(ctx, b.ID, Profile{Handle: "bob smith"}); !errors.Is(err, ErrBadHandle) {
+		t.Fatalf("err = %v, want ErrBadHandle", err)
+	}
+}
+
+func TestThreadsUnreadHelpfulAndAnswers(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	asker, helper := member(t, s, 1, "asker"), member(t, s, 2, "helper")
+	boards, _ := s.Boards(ctx, asker.ID)
+	board := boards[1]
+
+	if _, err := s.CreateThread(ctx, board.ID, asker.ID, " ", KindQuestion, "body"); !errors.Is(err, ErrEmpty) {
+		t.Fatalf("blank title: err = %v", err)
+	}
+	tid, err := s.CreateThread(ctx, board.ID, asker.ID, "Why?", KindQuestion, "Because.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Unread for the helper, read for the author.
+	if th, _ := s.Thread(ctx, asker.ID, tid); th.Unread || th.Replies != 0 {
+		t.Fatalf("author view = %+v", th)
+	}
+	if th, _ := s.Thread(ctx, helper.ID, tid); !th.Unread {
+		t.Fatal("thread should be unread for others")
+	}
+	bs, _ := s.Boards(ctx, helper.ID)
+	if bs[1].Unread != 1 {
+		t.Fatalf("board unread = %d, want 1", bs[1].Unread)
+	}
+
+	pid, err := s.Reply(ctx, tid, helper.ID, "Try this.")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if th, _ := s.Thread(ctx, asker.ID, tid); !th.Unread || th.Replies != 1 {
+		t.Fatalf("after reply, author view = %+v", th)
+	}
+	if err := s.MarkRead(ctx, tid, asker.ID); err != nil {
+		t.Fatal(err)
+	}
+	if th, _ := s.Thread(ctx, asker.ID, tid); th.Unread {
+		t.Fatal("MarkRead did not clear unread")
+	}
+
+	// Helpful: not on your own post; toggles.
+	if err := s.ToggleHelpful(ctx, pid, helper.ID); err == nil {
+		t.Fatal("marking your own post helpful must fail")
+	}
+	if err := s.ToggleHelpful(ctx, pid, asker.ID); err != nil {
+		t.Fatal(err)
+	}
+	posts, _ := s.Posts(ctx, asker.ID, tid)
+	if posts[1].Helpful != 1 || !posts[1].MarkedByMe {
+		t.Fatalf("post = %+v", posts[1])
+	}
+	_ = s.ToggleHelpful(ctx, pid, asker.ID)
+	posts, _ = s.Posts(ctx, asker.ID, tid)
+	if posts[1].Helpful != 0 {
+		t.Fatal("second toggle should remove the mark")
+	}
+
+	// Answers: only the author; not the opening post; toggles off.
+	if err := s.SetAnswer(ctx, tid, pid, helper); !errors.Is(err, ErrNotYours) {
+		t.Fatalf("err = %v, want ErrNotYours", err)
+	}
+	if err := s.SetAnswer(ctx, tid, posts[0].ID, asker); err == nil {
+		t.Fatal("accepting the opening post must fail")
+	}
+	if err := s.SetAnswer(ctx, tid, pid, asker); err != nil {
+		t.Fatal(err)
+	}
+	if th, _ := s.Thread(ctx, asker.ID, tid); !th.Answered() {
+		t.Fatal("thread should be answered")
+	}
+	_ = s.SetAnswer(ctx, tid, pid, asker)
+	if th, _ := s.Thread(ctx, asker.ID, tid); th.Answered() {
+		t.Fatal("accepting twice should clear the answer")
+	}
+}
+
+func TestChatExpires(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	m := member(t, s, 1, "ann")
+	clock := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	s.now = func() time.Time { return clock }
+	if _, err := s.Say(ctx, "lobby", m.ID, "old"); err != nil {
+		t.Fatal(err)
+	}
+	clock = clock.Add(ChatTTL + time.Minute)
+	if _, err := s.Say(ctx, "lobby", m.ID, "new\nline"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := s.ExpireChat(ctx); err != nil || n != 1 {
+		t.Fatalf("expired %d, err %v; want 1", n, err)
+	}
+	msgs, _ := s.Chat(ctx, "lobby", 50)
+	if len(msgs) != 1 || msgs[0].Body != "new line" || msgs[0].AuthorHandle != "ann" {
+		t.Fatalf("msgs = %+v", msgs)
+	}
+	if _, err := s.Say(ctx, "lobby", m.ID, "   "); !errors.Is(err, ErrEmpty) {
+		t.Fatalf("blank message: err = %v", err)
+	}
+}
