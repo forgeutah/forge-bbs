@@ -175,7 +175,7 @@ func (p *peopleView) view(a *App) (string, []hint, string) {
 	if learning := tags(a.me.Learning); len(learning) > 0 && p.filter.Value() == "" && !p.filtering {
 		msg := sText.Render("You are learning ") + sStrong.Render(strings.Join(learning, ", ")) + sText.Render(". ")
 		if p.helpers == 0 {
-			msg += sDim.Render("Nobody here lists that yet. Ask in a thread.")
+			msg += sDim.Render("Nobody here lists that yet. Ask in a post.")
 		} else {
 			msg += sText.Render(plural(p.helpers, "person here can", "people here can")+" help with it") +
 				sDim.Render(fmt.Sprintf(", %d open to mentoring.", p.mentors))
@@ -229,8 +229,8 @@ func (p *peopleView) view(a *App) (string, []hint, string) {
 			if p.statsFor == m.ID {
 				section("BOARDS", strings.Join(p.stats.Boards, ", "))
 				dl = append(dl, "", " "+sLabel.Render("HERE"),
-					" "+sText.Render(plural(p.stats.Threads, "thread", "threads")+" started"),
-					" "+sText.Render(plural(p.stats.Posts, "post", "posts")),
+					" "+sText.Render(plural(p.stats.Threads, "post", "posts")),
+					" "+sText.Render(plural(p.stats.Posts-p.stats.Threads, "reply", "replies")),
 					" "+sGreen.Render("✓")+" "+sText.Render(plural(p.stats.Helpful, "helpful mark", "helpful marks")))
 			}
 			if m.ID == a.me.ID {

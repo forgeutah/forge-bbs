@@ -225,7 +225,7 @@ func (in *intro) cells(t, w, h int) [][]introCell {
 	if t >= 230 {
 		who := "✓ " + in.handle
 		text(0, 15, who, "#4ADE80", false)
-		rest := fmt.Sprintf("  ·  %s  ·  %d online", plural(in.unread, "unread thread", "unread threads"), in.online)
+		rest := fmt.Sprintf("  ·  %s  ·  %d online", plural(in.unread, "unread post", "unread posts"), in.online)
 		text(len([]rune(who)), 15, rest, "#97A1B3", false)
 		text(introW-len("forge-bbs"), 15, "forge-bbs", "#97A1B3", false)
 	}

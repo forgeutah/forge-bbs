@@ -29,7 +29,7 @@ spaces, and plain text.
 ───────────────────────────────────────────────────────────────────────────────
 Utah's community built for the builders.                   Share. Learn. Build.
 
-✓ clint  ·  3 unread threads  ·  12 online                            forge-bbs
+✓ clint  ·  3 unread posts  ·  12 online                              forge-bbs
 ```
 
 The mark is columns 0 to 16, then four blank columns, then the name: each

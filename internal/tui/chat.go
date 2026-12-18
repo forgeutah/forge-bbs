@@ -190,7 +190,7 @@ func (c *chatView) toThread(a *App) tea.Cmd {
 		}
 	}
 	if board == nil {
-		a.fail(fmt.Errorf("no board to put this thread on"))
+		a.fail(fmt.Errorf("no board to put this post on"))
 		return nil
 	}
 	var body strings.Builder
@@ -295,7 +295,7 @@ func (c *chatView) view(a *App) (string, []hint, string) {
 	switch {
 	case c.selecting:
 		n := c.selTo - c.selFrom + 1
-		body = append(body, " "+sStrong.Render(fmt.Sprintf("%d selected", n))+sDim.Render(" · ")+sStrong.Render("k")+sDim.Render(" adds earlier · ")+sStrong.Render("t")+sDim.Render(" makes a thread in ")+sCyan.Render(c.threadBoard()))
+		body = append(body, " "+sStrong.Render(fmt.Sprintf("%d selected", n))+sDim.Render(" · ")+sStrong.Render("k")+sDim.Render(" adds earlier · ")+sStrong.Render("t")+sDim.Render(" makes a post in ")+sCyan.Render(c.threadBoard()))
 	case c.typing:
 		c.input.SetWidth(max(mw-5, 10))
 		body = append(body, " "+sFlame.Render("›")+" "+c.input.View())
@@ -315,7 +315,7 @@ func (c *chatView) view(a *App) (string, []hint, string) {
 			pl = append(pl, " "+sGreen.Render("●")+" "+sText.Render(name))
 		}
 		pl = append(pl, "")
-		for _, l := range wrap("A back-and-forth worth keeping is a thread. Press esc, then v.", pw-2) {
+		for _, l := range wrap("A back-and-forth worth keeping is a post. Press esc, then v.", pw-2) {
 			pl = append(pl, " "+sDim.Render(l))
 		}
 		cols = append(cols, column(pl, pw, h))
@@ -324,7 +324,7 @@ func (c *chatView) view(a *App) (string, []hint, string) {
 	var hints []hint
 	switch {
 	case c.selecting:
-		hints = []hint{{"k/j", "grow/shrink"}, {"t", "to thread"}, {"esc", "cancel"}}
+		hints = []hint{{"k/j", "grow/shrink"}, {"t", "to post"}, {"esc", "cancel"}}
 	case c.typing:
 		hints = []hint{{"enter", "send"}, {"@", "name someone"}, {"ctrl+n/p", "next/prev room"}, {"esc", "leave input"}}
 		if c.at.open() {

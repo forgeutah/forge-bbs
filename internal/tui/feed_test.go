@@ -47,7 +47,7 @@ func TestYourFeedIsEveryThreadOnYourBoardsNewestFirst(t *testing.T) {
 	if got := titles(mia); got != "S-general | T-ai | T-general" {
 		t.Fatalf("mia's feed = %q", got)
 	}
-	mustContain(t, mia, "Threads on your boards, newest first.", "3 threads", "ai · @tomk", "general · @sam")
+	mustContain(t, mia, "Posts on your boards, newest first.", "3 posts", "ai · @tomk", "general · @sam")
 	dump(t, "13-feed", mia)
 
 	// A board you have not joined is not in your feed, though you can read it.
@@ -111,7 +111,7 @@ func TestNotificationsAreGroupedByBoard(t *testing.T) {
 	}
 	// On another tab the count rides on the threads tab.
 	press(mia, "3")
-	mustContain(t, mia, "1 threads (3)")
+	mustContain(t, mia, "1 posts (3)")
 	press(mia, "1")
 
 	// Open notifications: one row a thread, under a heading for its board.

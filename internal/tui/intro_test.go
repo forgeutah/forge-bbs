@@ -95,7 +95,7 @@ func TestIntroTimeline(t *testing.T) {
 	if s := at(205); !strings.Contains(s, "Share.") || strings.Contains(s, "Learn.") || strings.Contains(s, "✓") {
 		t.Fatalf("at 2.05s only Share. should be up:\n%s", s)
 	}
-	if s := at(232); !strings.Contains(s, "✓ clint  ·  1 unread thread  ·  2 online") {
+	if s := at(232); !strings.Contains(s, "✓ clint  ·  1 unread post  ·  2 online") {
 		t.Fatalf("status line is wrong:\n%s", s)
 	}
 }

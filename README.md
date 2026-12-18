@@ -169,24 +169,26 @@ Palette, as in `internal/tui/styles.go`: backgrounds `#0B0E13`, `#11151C`,
 
 ## What is in this version
 
-- **Threads.** Your boards down the left, a board's threads in the middle, a
+- **Posts.** (Called threads until December 2026, and still `threads` in the
+  code and database. On screen a post is the top-level item and the replies
+  under it are its thread.) Your boards down the left, a board's posts in the middle, a
   preview on the right. A new member starts in `general` only; `b` lists
-  every board with a checkbox to join or leave it. Start a thread (discussion, question or show), reply,
-  mark a reply helpful, accept an answer on your own thread. Unread threads
+  every board with a checkbox to join or leave it. Start a post (discussion, question or show), reply (`r` answers the selected reply, `R` the original post),
+  mark a reply helpful, accept an answer on your own post. Unread posts
   are marked, per person.
 - **Your feed and notifications.** At the top of the left column. The feed
-  is every thread on the boards you have joined, newest activity first.
-  Notifications are replies to your threads and posts, and `@handle`
-  mentions, from the last 30 days: one row a thread, grouped by board.
+  is every post on the boards you have joined, newest activity first.
+  Notifications are replies to your posts and replies, and `@handle`
+  mentions, from the last 30 days: one row a post, grouped by board.
   Nothing is stored for them; they are read from the posts, and "new" is
   the same read mark threads already keep.
-- **@ completes handles.** Type `@` in a thread, a reply or chat and the
+- **@ completes handles.** Type `@` in a post, a reply or chat and the
   first three matching members appear above the text, narrowing as you
   type. `tab` or `enter` picks one, the arrows choose, `esc` closes the
-  list. People in the thread or room come first.
+  list. People in the post or room come first.
 - **Chat.** A lobby plus one room per board you have joined. Nobody creates
   rooms. Messages are live for everyone connected and are deleted after seven
-  days. Select a run of messages and press `t` to turn them into a thread.
+  days. Select a run of messages and press `t` to turn them into a post.
 - **People.** A directory you can filter by skill, name or handle. Each person
   says what they can help with, what they are learning, and whether they are
   open to mentoring, pairing or giving a talk.

@@ -167,7 +167,7 @@ func (c *composer) submit(a *App) tea.Cmd {
 		return nil
 	}
 	if strings.TrimSpace(c.title.Value()) == "" {
-		a.fail(fmt.Errorf("give the thread a title"))
+		a.fail(fmt.Errorf("give the post a title"))
 		return nil
 	}
 	id, err := a.st.CreateThread(a.ctx, c.boardID, a.me.ID, c.title.Value(), store.Kinds[c.kind], c.body.Value())
@@ -194,7 +194,7 @@ func (c *composer) submit(a *App) tea.Cmd {
 	}
 	a.threads.focus = focusList
 	a.reloadPreview()
-	a.say("thread posted in %s", c.boardSlug)
+	a.say("posted in %s", c.boardSlug)
 	return nil
 }
 
@@ -202,7 +202,7 @@ func (c *composer) replyLabel() string {
 	if c.to != nil {
 		return "reply to @" + c.to.AuthorHandle + " ›"
 	}
-	return "reply to the thread ›"
+	return "reply to original post (OP) ›"
 }
 
 func (c *composer) view(a *App) (string, []hint, string) {
@@ -223,7 +223,7 @@ func (c *composer) view(a *App) (string, []hint, string) {
 	}
 	var lines []string
 	{
-		lines = append(lines, "", "  "+sDim.Render("new thread in ")+sStrong.Render(c.boardSlug), "")
+		lines = append(lines, "", "  "+sDim.Render("new post in ")+sStrong.Render(c.boardSlug), "")
 		label := sLabel.Render("TITLE")
 		if !c.onBody {
 			label = sFlame.Render("› TITLE")
@@ -257,7 +257,7 @@ func (c *composer) view(a *App) (string, []hint, string) {
 	if c.onBody && c.at.open() {
 		hints = c.at.hints()
 	}
-	where := "new thread"
+	where := "new post"
 	if c.reply {
 		where = "reply"
 	}

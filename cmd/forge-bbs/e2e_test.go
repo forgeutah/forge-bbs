@@ -776,7 +776,7 @@ func TestThreadsAndRepliesAreLive(t *testing.T) {
 	bt.send("n")
 	bt.send("A live thread\rthe opening post")
 	bt.send("\x13") // ctrl+s
-	bt.expect("thread posted")
+	bt.expect("posted in")
 	at.expect("A live thread")
 
 	// Bob opens his thread, ready to reply.
