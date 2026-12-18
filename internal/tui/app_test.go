@@ -531,3 +531,34 @@ func TestBodyRowsArePaintedEdgeToEdge(t *testing.T) {
 		}
 	}
 }
+
+// Posts in an open thread are divided by a faint rule: one between each
+// pair, none under the last.
+func TestPostsAreDividedByARule(t *testing.T) {
+	w := newWorld(t)
+	a := w.join(t, 1, "tomk")
+	press(a, "esc", "n", "Rules", "tab", "first post", "ctrl+s", "enter")
+	rules := func() (n int) {
+		lines, _ := a.threads.layout(a, 80)
+		for _, l := range lines {
+			if strings.HasPrefix(ansi.Strip(l), strings.Repeat("─", 80)) {
+				n++
+			}
+		}
+		return n
+	}
+	if got := rules(); got != 0 {
+		t.Fatalf("one post, %d rules, want 0", got)
+	}
+	press(a, "r", "second post", "ctrl+s", "r", "third post", "ctrl+s")
+	if got := rules(); got != 2 {
+		t.Fatalf("three posts, %d rules, want 2", got)
+	}
+	// The rule is the line color, not text color, and has no cursor mark.
+	lines, starts := a.threads.layout(a, 80)
+	rule := lines[starts[1]-1]
+	if !strings.Contains(rule, "46;54;69") || strings.Contains(rule, "▌") {
+		t.Fatalf("rule is not a plain faint line: %q", rule)
+	}
+	dump(t, "10-thread-rules", a)
+}

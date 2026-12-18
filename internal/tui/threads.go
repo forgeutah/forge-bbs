@@ -562,7 +562,12 @@ func (t *threadsView) layout(a *App, w int) (lines []string, starts []int) {
 		for _, l := range renderBody(p.Body, inner-len(indent)) {
 			lines = append(lines, mark+indent+l)
 		}
-		lines = append(lines, "")
+		// A faint rule between posts; nothing under the last one.
+		if i < len(t.posts)-1 {
+			lines = append(lines, sLine.Render(strings.Repeat("─", w)))
+		} else {
+			lines = append(lines, "")
+		}
 	}
 	return lines, starts
 }
