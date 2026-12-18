@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -176,5 +177,70 @@ func TestChatExpires(t *testing.T) {
 	}
 	if _, err := s.Say(ctx, "lobby", m.ID, "   "); !errors.Is(err, ErrEmpty) {
 		t.Fatalf("blank message: err = %v", err)
+	}
+}
+
+// A board seeded by an earlier version for a meetup that is gone is dropped
+// at start, memberships and all, but never if someone posted on it.
+func TestRetiredBoardsAreDroppedUnlessPostedOn(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "bbs.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := st.UpsertMember(ctx, Identity{ForgeUserID: 1, Email: "a@example.com", Name: "A"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, slug := range []string{"women-who-go", "kept-old"} {
+		if _, err := st.db.Exec(`INSERT INTO boards (slug, about, position) VALUES (?, '', 99)`, slug); err != nil {
+			t.Fatal(err)
+		}
+	}
+	has := func(st *Store, slug string) *Board {
+		boards, err := st.Boards(ctx, m.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, b := range boards {
+			if b.Slug == slug {
+				return b
+			}
+		}
+		return nil
+	}
+	gone := has(st, "women-who-go")
+	if err := st.SetJoined(ctx, gone.ID, m.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	st, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if has(st, "women-who-go") != nil {
+		t.Fatal("the retired board is still listed")
+	}
+	if has(st, "general") == nil || has(st, "kept-old") == nil {
+		t.Fatal("other boards were removed too")
+	}
+
+	// With a thread on it, the same board survives a restart.
+	old := retiredBoards
+	retiredBoards = []string{"kept-old"}
+	t.Cleanup(func() { retiredBoards = old })
+	if _, err := st.CreateThread(ctx, has(st, "kept-old").ID, m.ID, "still here", KindDiscussion, "body"); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	st, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if has(st, "kept-old") == nil {
+		t.Fatal("a retired board with a thread on it was dropped")
 	}
 }

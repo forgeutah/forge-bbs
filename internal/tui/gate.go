@@ -244,8 +244,7 @@ func (g *Gate) View() tea.View {
 		lines = append(lines, "", "      "+sErr.Render(g.problem))
 	}
 	lines = append(lines, "",
-		step(2, "boards", "", false, false),
-		step(3, "profile", "", false, false))
+		step(2, "profile", "", false, false))
 
 	out := make([]string, 0, h)
 	for _, l := range column(lines, w, h-1) {

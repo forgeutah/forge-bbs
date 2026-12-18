@@ -104,7 +104,6 @@ var seedBoards = []struct{ slug, about string }{
 	{"data-eng", "Utah Data Engineering Meetup (UDEM). Pipelines and warehouses"},
 	{"kubernetes", "Utah Kubernetes. Clusters, operators, platform teams"},
 	{"leadership", "Engineering Leadership Utah. Managing, hiring, staff-plus"},
-	{"women-who-go", "Women Who Go Utah"},
 	{"st-george", "St George Developers. Southern Utah meetups and people"},
 	{"hack-nights", "The Foundry Hack Nights. What to bring, what got built"},
 }
@@ -149,7 +148,18 @@ func Open(path string) (*Store, error) {
 // Close closes the database.
 func (s *Store) Close() error { return s.db.Close() }
 
+// retiredBoards were seeded by an earlier version for meetups that no
+// longer exist. An existing database drops them at start, unless someone
+// posted there: threads are permanent, so a board with any is left alone.
+var retiredBoards = []string{"women-who-go"}
+
 func (s *Store) seed() error {
+	for _, slug := range retiredBoards {
+		if _, err := s.db.Exec(`DELETE FROM boards WHERE slug = ?
+			AND NOT EXISTS (SELECT 1 FROM threads t WHERE t.board_id = boards.id)`, slug); err != nil {
+			return fmt.Errorf("store: retire board %s: %w", slug, err)
+		}
+	}
 	var n int
 	if err := s.db.QueryRow(`SELECT COUNT(*) FROM boards`).Scan(&n); err != nil {
 		return fmt.Errorf("store: count boards: %w", err)
@@ -425,6 +435,9 @@ type Board struct {
 	Joined  bool
 	Members int
 	Unread  int
+	// LastPostAt is when anything was last posted on the board. Zero when
+	// the board has no threads.
+	LastPostAt time.Time
 }
 
 // Boards lists every board with the viewer's joined flag and unread thread count.
@@ -433,7 +446,8 @@ func (s *Store) Boards(ctx context.Context, viewerID int64) ([]*Board, error) {
 		EXISTS(SELECT 1 FROM board_members bm WHERE bm.board_id = b.id AND bm.member_id = ?1),
 		(SELECT COUNT(*) FROM board_members bm WHERE bm.board_id = b.id),
 		(SELECT COUNT(*) FROM threads t LEFT JOIN thread_reads r ON r.thread_id = t.id AND r.member_id = ?1
-		   WHERE t.board_id = b.id AND COALESCE(r.last_post_id, 0) < t.last_post_id)
+		   WHERE t.board_id = b.id AND COALESCE(r.last_post_id, 0) < t.last_post_id),
+		COALESCE((SELECT MAX(t.last_post_at) FROM threads t WHERE t.board_id = b.id), 0)
 		FROM boards b ORDER BY b.position, b.slug`, viewerID)
 	if err != nil {
 		return nil, err
@@ -442,8 +456,12 @@ func (s *Store) Boards(ctx context.Context, viewerID int64) ([]*Board, error) {
 	var out []*Board
 	for rows.Next() {
 		var b Board
-		if err := rows.Scan(&b.ID, &b.Slug, &b.About, &b.Joined, &b.Members, &b.Unread); err != nil {
+		var last int64
+		if err := rows.Scan(&b.ID, &b.Slug, &b.About, &b.Joined, &b.Members, &b.Unread, &last); err != nil {
 			return nil, err
+		}
+		if last > 0 {
+			b.LastPostAt = time.Unix(last, 0)
 		}
 		out = append(out, &b)
 	}

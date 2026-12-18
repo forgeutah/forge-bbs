@@ -83,7 +83,7 @@ func TestGateShowsTheLinkThenHandsOver(t *testing.T) {
 	var m tea.Model = run(t, g, g.Init())
 
 	s := gateScreen(m)
-	for _, want := range []string{"› 1 identity", "This key is new here", testFP, "https://auth.forgeut.dev/ssh/enroll/Zm9yZ2UtYmJzLXRlc3QtdG9rZW4tMDEyMzQ1Njc4OWFi", "Check that the page shows the fingerprint", "Time left: ", "2 boards", "3 profile"} {
+	for _, want := range []string{"› 1 identity", "This key is new here", testFP, "https://auth.forgeut.dev/ssh/enroll/Zm9yZ2UtYmJzLXRlc3QtdG9rZW4tMDEyMzQ1Njc4OWFi", "Check that the page shows the fingerprint", "Time left: ", "2 profile"} {
 		if !strings.Contains(s, want) {
 			t.Fatalf("gate is missing %q:\n%s", want, s)
 		}

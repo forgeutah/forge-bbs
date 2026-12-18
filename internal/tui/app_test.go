@@ -97,22 +97,77 @@ func dump(t *testing.T, name string, a *App) {
 func TestFirstConnectionOnboards(t *testing.T) {
 	w := newWorld(t)
 	a := w.join(t, 1, "Dana W")
-	mustContain(t, a, "FORGE UTAH", "✓ 1 identity", "Signed in as Dana W (Dana W@example.com)", "› 2 boards", "[x] general", "[ ] ai", "3 profile", "I can help with")
+	mustContain(t, a, "FORGE UTAH", "✓ 1 identity", "Signed in as Dana W (Dana W@example.com)", "› 2 profile", "I can help with", "You start in the general board")
+	// Nobody is asked to pick boards on the way in.
+	if s := screen(a); strings.Contains(s, "[ ] ai") || strings.Contains(s, "boards ·") {
+		t.Fatalf("the welcome screen still offers boards:\n%s", s)
+	}
 	dump(t, "01-welcome", a)
 
-	// Step 2: move to the ai board and join it. Step 3: the profile.
-	a.Update(tea.KeyPressMsg{Code: tea.KeyRight})
-	press(a, "space", "tab", "tab", "go, postgres", "tab", "rust", "tab", "space", "ctrl+s")
+	press(a, "tab", "go, postgres", "tab", "rust", "tab", "space", "ctrl+s")
 	if a.profile != nil {
 		t.Fatalf("profile form still open: %s", a.flash)
 	}
-	if len(a.chat.rooms) != 3 { // lobby, general, ai
-		t.Fatalf("rooms = %d, want 3 after joining ai on the welcome screen", len(a.chat.rooms))
+	if len(a.chat.rooms) != 2 { // lobby, general
+		t.Fatalf("rooms = %d, want 2: a new member is in general only", len(a.chat.rooms))
 	}
 	if !a.me.Onboarded || a.me.Helps != "go, postgres" || a.me.Learning != "rust" || !a.me.OpenMentor {
 		t.Fatalf("profile not saved: %+v", a.me)
 	}
-	mustContain(t, a, "BOARDS", "general", "welcome, @dana.w")
+	mustContain(t, a, "YOUR BOARDS", "general", "b all boards", "welcome, @dana.w")
+}
+
+// The left column is the member's own boards. Everything else is one key
+// away, in a list with a checkbox per board.
+func TestBoardsDirectoryListsEveryBoardWithCheckboxes(t *testing.T) {
+	w := newWorld(t)
+	a := w.join(t, 1, "dana")
+	press(a, "esc")
+	if side := a.threads.side(); len(side) != 1 || a.threads.boards[side[0]].Slug != "general" {
+		t.Fatalf("left column = %v, want general only", side)
+	}
+
+	press(a, "b")
+	mustContain(t, a, "boards · 8 · you are in 1", "BOARD", "MEMBERS", "NEW", "LAST",
+		"[x] general", "[ ] ai", "[ ] go", "[ ] hack-nights", "space join or leave", "boards › general")
+	dump(t, "09-boards", a)
+
+	// Check a board, then uncheck it.
+	press(a, "j", "space")
+	mustContain(t, a, "[x] ai", "you are in 2", "joined ai")
+	press(a, "space")
+	mustContain(t, a, "[ ] ai", "you are in 1", "left ai")
+
+	// Join one further down and open it from here.
+	press(a, "j", "space", "enter")
+	if a.threads.dir || a.threads.board().Slug != "go" {
+		t.Fatalf("enter did not open the go board: dir=%v board=%s", a.threads.dir, a.threads.board().Slug)
+	}
+	mustContain(t, a, "YOUR BOARDS", "general", "go", "No threads here yet")
+	if len(a.threads.side()) != 2 {
+		t.Fatalf("left column = %d boards, want general and go", len(a.threads.side()))
+	}
+
+	// A board can be read without joining it: it shows while it is open.
+	press(a, "b", "G", "enter")
+	if got := a.threads.board().Slug; got != "hack-nights" || a.threads.board().Joined {
+		t.Fatalf("opened %s (joined=%v), want hack-nights unjoined", got, a.threads.board().Joined)
+	}
+	mustContain(t, a, "hack-nights", "not joined")
+	press(a, "k")
+	if len(a.threads.side()) != 2 {
+		t.Fatalf("an unjoined board stayed in the left column after moving off it")
+	}
+
+	// Small terminals still get every row at full width.
+	a.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	press(a, "b")
+	for i, l := range strings.Split(screen(a), "\n") {
+		if got := ansi.StringWidth(l); got != 80 {
+			t.Fatalf("directory line %d is %d wide, want 80: %q", i, got, l)
+		}
+	}
+	mustContain(t, a, "[x] general", "[ ] st-george")
 }
 
 func TestEveryFrameFillsTheTerminal(t *testing.T) {
@@ -231,9 +286,9 @@ func TestChatIsLiveAndTurnsIntoThreads(t *testing.T) {
 func TestPeopleFilterAndProfile(t *testing.T) {
 	w := newWorld(t)
 	jlee := w.join(t, 1, "jlee")
-	press(jlee, "tab", "tab", "rust, go", "tab", "ml infra", "tab", "space", "ctrl+s")
+	press(jlee, "tab", "rust, go", "tab", "ml infra", "tab", "space", "ctrl+s")
 	priya := w.join(t, 2, "priya")
-	press(priya, "tab", "tab", "ml, writing", "tab", "rust", "ctrl+s")
+	press(priya, "tab", "ml, writing", "tab", "rust", "ctrl+s")
 
 	press(priya, "3")
 	mustContain(t, priya, "@jlee", "@priya", "people · 2", "You are learning rust. 1 person here can help with it, 1 open to mentoring.")
@@ -265,9 +320,9 @@ func TestJoiningABoardAddsItsRoom(t *testing.T) {
 	if len(a.chat.rooms) != 2 { // lobby + general
 		t.Fatalf("rooms = %d, want 2", len(a.chat.rooms))
 	}
-	press(a, "j", "space")
+	press(a, "b", "j", "space")
 	mustContain(t, a, "joined ai")
-	press(a, "2")
+	press(a, "q", "2")
 	mustContain(t, a, "YOUR BOARDS", "ai")
 	if len(a.chat.rooms) != 3 {
 		t.Fatalf("rooms = %d, want 3", len(a.chat.rooms))

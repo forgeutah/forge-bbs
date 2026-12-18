@@ -52,12 +52,19 @@ func New(ctx context.Context, st *store.Store, h *hub.Hub, me *store.Member, wid
 	a.chat.init()
 	a.people.init()
 	a.reloadBoards()
+	// Start on the first board they belong to.
+	for i, b := range a.threads.boards {
+		if b.Joined {
+			a.threads.bi = i
+			break
+		}
+	}
 	a.reloadThreads()
 	a.chat.buildRooms(a.threads.boards)
 	a.reloadChat()
 	a.reloadPeople()
 	if !me.Onboarded {
-		a.profile = newProfileForm(me, a.threads.boards, true)
+		a.profile = newProfileForm(me, true)
 	}
 	return a
 }
@@ -267,7 +274,7 @@ func (a *App) helpView() (string, []hint, string) {
 		{"q or esc", "go back; q on a top-level screen quits"},
 		{"", ""},
 		{"threads", ""},
-		{"space", "join or leave the selected board"},
+		{"b", "list every board; space there joins or leaves one"},
 		{"n", "start a thread on this board"},
 		{"r", "reply to the open thread"},
 		{"h", "mark the selected reply helpful"},
@@ -306,6 +313,7 @@ func (a *App) reloadBoards() {
 	}
 	a.threads.boards = boards
 	a.threads.bi = clamp(a.threads.bi, 0, len(boards)-1)
+	a.threads.di = clamp(a.threads.di, 0, len(boards)-1)
 }
 
 func (a *App) reloadThreads() {

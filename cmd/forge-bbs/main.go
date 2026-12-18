@@ -31,6 +31,7 @@ import (
 	"charm.land/wish/v2/bubbletea"
 	"charm.land/wish/v2/logging"
 	"github.com/charmbracelet/colorprofile"
+	"github.com/pires/go-proxyproto"
 	gossh "golang.org/x/crypto/ssh"
 
 	"github.com/forgeutah/forge-bbs/internal/guard"
@@ -334,6 +335,13 @@ func newServer(cfg config, st *store.Store, h *hub.Hub) (*ssh.Server, error) {
 		// port check that connects and hangs up is not.
 		srv.ConnectionFailedCallback = func(conn net.Conn, err error) {
 			if errors.Is(err, io.EOF) {
+				return
+			}
+			// Behind a forwarder, a connection with no PROXY header did not
+			// come from a member: it is a health check or something else on
+			// the private network. It is closed either way; banning its
+			// address would only ban the checker.
+			if errors.Is(err, proxyproto.ErrNoProxyProtocol) {
 				return
 			}
 			strike(conn.RemoteAddr(), err.Error())

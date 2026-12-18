@@ -1,6 +1,7 @@
 # Forge BBS runbook
 
-How to run forge-bbs on a VM and connect it to forge-proxy.
+How to run forge-bbs on a plain VM and connect it to forge-proxy. For Fly.io,
+which is where it is meant to run, see [FLY.md](FLY.md).
 
 forge-bbs is one Go binary under systemd. It keeps its database and SSH host
 key in `/var/lib/forge-bbs` and reads its settings from `/etc/forge-bbs.env`.

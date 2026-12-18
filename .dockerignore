@@ -1,0 +1,8 @@
+.git
+.github
+data
+bin
+forge-bbs
+deploy
+*.md
+fly.toml

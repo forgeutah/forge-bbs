@@ -259,7 +259,7 @@ func TestNewKeyGetsALinkThenCarriesOn(t *testing.T) {
 	// touching the terminal.
 	proxy.link(alice.PublicKey(), 42, "Alice", "admin")
 	term.expect("Signed in as Alice (alice@example.com)")
-	term.expect("2 boards")
+	term.expect("2 profile")
 
 	members, err := st.Members(t.Context(), "")
 	if err != nil || len(members) != 1 || members[0].ForgeUserID != 42 || !members[0].IsAdmin() {
@@ -642,4 +642,164 @@ func TestLimitsConfig(t *testing.T) {
 		}
 		t.Setenv(key, "")
 	}
+}
+
+// dialVia connects the way a TCP forwarder (Fly's proxy_proto handler) does:
+// a PROXY protocol v1 line naming the member's address, then plain SSH.
+func dialVia(t *testing.T, addr, claimed string, auth gossh.AuthMethod) (*gossh.Client, error) {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := io.WriteString(conn, "PROXY TCP4 "+claimed+" 192.0.2.1 51234 22\r\n"); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	c, chans, reqs, err := gossh.NewClientConn(conn, addr, &gossh.ClientConfig{
+		User:            "alice",
+		Auth:            []gossh.AuthMethod{auth},
+		HostKeyCallback: gossh.InsecureIgnoreHostKey(), // test server, key generated a moment ago
+		Timeout:         5 * time.Second,
+	})
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return gossh.NewClient(c, chans, reqs), nil
+}
+
+// Behind a forwarder every connection comes from the forwarder's address.
+// With the PROXY protocol on, bans must land on the address the header
+// names, and on nobody else.
+func TestProxyProtocolBansTheMembersAddressNotTheForwarder(t *testing.T) {
+	proxy := newFakeProxy(t)
+	cfg := proxy.config()
+	cfg.BanAfter, cfg.BanFor = 3, time.Minute
+	cfg.ProxyProtocol = true
+	addr, _ := startServer(t, cfg)
+	alice := newSigner(t)
+	proxy.link(alice.PublicKey(), 42, "Alice")
+
+	const guesser, member = "203.0.113.7", "198.51.100.9"
+	for i := range 3 {
+		if client, err := dialVia(t, addr, guesser, gossh.Password("guess")); err == nil {
+			client.Close()
+			t.Fatalf("password attempt %d was accepted", i+1)
+		}
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		client, err := dialVia(t, addr, guesser, gossh.PublicKeys(alice))
+		if err != nil {
+			break
+		}
+		client.Close()
+		if time.Now().After(deadline) {
+			t.Fatal("the guessing address was never banned")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// Same forwarder, different member address: still welcome.
+	client, err := dialVia(t, addr, member, gossh.PublicKeys(alice))
+	if err != nil {
+		t.Fatalf("a member at another address was refused: %v", err)
+	}
+	defer client.Close()
+	openTerminal(t, client).expect("Signed in as Alice")
+}
+
+// A health check connects straight to the port, sends no PROXY header and
+// hangs up. That is not a failed sign-in and must never ban the checker.
+func TestHeaderlessHealthChecksAreNotStrikes(t *testing.T) {
+	proxy := newFakeProxy(t)
+	cfg := proxy.config()
+	cfg.BanAfter, cfg.BanFor = 3, time.Minute
+	cfg.ProxyProtocol = true
+	addr, _ := startServer(t, cfg)
+	alice := newSigner(t)
+	proxy.link(alice.PublicKey(), 42, "Alice")
+
+	for range 5 {
+		conn, err := net.DialTimeout("tcp", addr, 2*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn.Close()
+		// What a checker that says something else looks like.
+		conn, err = net.DialTimeout("tcp", addr, 2*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		io.WriteString(conn, "SSH-2.0-check\r\n")
+		io.Copy(io.Discard, conn)
+		conn.Close()
+	}
+	time.Sleep(200 * time.Millisecond)
+
+	// The checker dialed from 127.0.0.1. A member whose header names that
+	// same address would be refused if the checks had counted.
+	client, err := dialVia(t, addr, "127.0.0.1", gossh.PublicKeys(alice))
+	if err != nil {
+		t.Fatalf("the checker's address was banned: %v", err)
+	}
+	defer client.Close()
+	openTerminal(t, client).expect("Signed in as Alice")
+}
+
+// Threads are live too: a new thread, and a reply to one, reach another
+// member's screen without them pressing anything.
+func TestThreadsAndRepliesAreLive(t *testing.T) {
+	proxy := newFakeProxy(t)
+	addr, _ := startServer(t, proxy.config())
+	alice, bob := newSigner(t), newSigner(t)
+	proxy.link(alice.PublicKey(), 42, "Alice")
+	proxy.link(bob.PublicKey(), 43, "Bob")
+
+	enter := func(user string, key gossh.Signer) *terminal {
+		c, err := dial(t, addr, user, gossh.PublicKeys(key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		term := openTerminal(t, c)
+		term.expect("Signed in as")
+		term.send("\x1b")
+		term.expect("BOARDS")
+		return term
+	}
+	at, bt := enter("alice", alice), enter("bob", bob)
+
+	// Alice is looking at the board. Bob starts a thread in it.
+	at.seen.Reset()
+	bt.send("n")
+	bt.send("A live thread\rthe opening post")
+	bt.send("\x13") // ctrl+s
+	bt.expect("thread posted")
+	at.expect("A live thread")
+
+	// Bob opens his thread, ready to reply.
+	bt.send("\r")
+	bt.expect("ACTIONS")
+
+	// Alice has the thread selected in the list, not open: its reply count
+	// moves when Bob replies. (Only the count is checked: the renderer
+	// sends changed cells, not whole lines.)
+	at.send("\r")
+	at.seen.Reset()
+	bt.send("r")
+	bt.send("a first reply")
+	bt.send("\x13")
+	bt.expect("reply posted")
+	at.expect("1 reply")
+
+	// Alice has the thread open: the next reply appears in it.
+	at.send("\r")
+	at.expect("the opening post")
+	at.seen.Reset()
+	bt.send("r")
+	bt.send("reply seen in the open thread")
+	bt.send("\x13")
+	at.expect("reply seen in the open thread")
 }

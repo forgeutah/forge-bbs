@@ -16,11 +16,16 @@ const (
 )
 
 type threadsView struct {
+	// boards is every board. The column down the left shows only the ones
+	// the member has joined (see side); the directory shows them all.
 	boards []*store.Board
 	bi     int
-	list   []*store.Thread
-	ti     int
-	focus  int
+	// dir is the all-boards directory, opened with b. di is its cursor.
+	dir   bool
+	di    int
+	list  []*store.Thread
+	ti    int
+	focus int
 
 	preview []*store.Post
 
@@ -37,6 +42,19 @@ func (t *threadsView) board() *store.Board {
 		return nil
 	}
 	return t.boards[t.bi]
+}
+
+// side is which boards the left column lists, as indexes into boards: the
+// ones the member has joined, plus the one on screen if they are only
+// looking at it.
+func (t *threadsView) side() []int {
+	var out []int
+	for i, b := range t.boards {
+		if b.Joined || i == t.bi {
+			out = append(out, i)
+		}
+	}
+	return out
 }
 
 func (t *threadsView) current() *store.Thread {
@@ -57,10 +75,17 @@ func (t *threadsView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 	if t.open != nil {
 		return t.updateOpen(a, msg)
 	}
+	if t.dir {
+		return t.updateDir(a, msg)
+	}
 	key := msg.String()
 	switch key {
 	case "q":
 		return tea.Quit
+	case "b":
+		t.dir, t.di = true, t.bi
+		a.reloadBoards()
+		return nil
 	case "n":
 		if b := t.board(); b != nil {
 			a.compose = newThreadComposer(a, b, "", "")
@@ -111,12 +136,158 @@ func (t *threadsView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (t *threadsView) moveBoard(a *App, d int) {
-	next := clamp(t.bi+d, 0, len(t.boards)-1)
+	side := t.side()
+	at := 0
+	for i, bi := range side {
+		if bi == t.bi {
+			at = i
+		}
+	}
+	next := side[clamp(at+d, 0, len(side)-1)]
 	if next == t.bi {
 		return
 	}
 	t.bi, t.ti = next, 0
 	a.reloadThreads()
+}
+
+// updateDir handles keys in the all-boards directory.
+func (t *threadsView) updateDir(a *App, msg tea.KeyPressMsg) tea.Cmd {
+	switch msg.String() {
+	case "q", "esc", "b", "left", "backspace":
+		t.dir = false
+	case "j", "down":
+		t.di = clamp(t.di+1, 0, len(t.boards)-1)
+	case "k", "up":
+		t.di = clamp(t.di-1, 0, len(t.boards)-1)
+	case "g", "home":
+		t.di = 0
+	case "G", "end":
+		t.di = len(t.boards) - 1
+	case "space", "x":
+		if t.di < len(t.boards) {
+			b := t.boards[t.di]
+			if err := a.st.SetJoined(a.ctx, b.ID, a.me.ID, !b.Joined); err != nil {
+				a.fail(err)
+				break
+			}
+			a.reloadBoards()
+			a.chat.buildRooms(t.boards)
+			if b.Joined {
+				a.say("left %s", b.Slug)
+			} else {
+				a.say("joined %s. its chat room is on the chat tab", b.Slug)
+			}
+		}
+	case "enter", "l", "right":
+		if t.di < len(t.boards) {
+			t.dir, t.bi, t.ti = false, t.di, 0
+			a.reloadThreads()
+			t.focus = focusBoards
+			if len(t.list) > 0 {
+				t.focus = focusList
+			}
+		}
+	}
+	return nil
+}
+
+// viewDir is the all-boards directory: one row per board with a checkbox
+// for the ones the member is in.
+func (t *threadsView) viewDir(a *App) (string, []hint, string) {
+	h := a.bodyH()
+	pw := 0
+	if a.w >= 104 {
+		pw = 34
+	}
+	lw := a.w
+	if pw > 0 {
+		lw = a.w - pw - 1
+	}
+	now := a.now()
+
+	joined := 0
+	for _, b := range t.boards {
+		if b.Joined {
+			joined++
+		}
+	}
+	// Columns: cursor, checkbox, board, about, then three right-aligned numbers.
+	const boxW, nameW, memW, newW, lastW = 4, 16, 9, 6, 7
+	aboutW := max(lw-1-boxW-nameW-memW-newW-lastW-1, 0)
+	right := func(s string, w int) string { return strings.Repeat(" ", max(w-lipWidth(s), 0)) + s }
+
+	ll := []string{
+		" " + sStrong.Render("boards") + sDim.Render(fmt.Sprintf(" · %d · you are in %d", len(t.boards), joined)),
+		"",
+		" " + sLabel.Render(fit("", boxW)+fit("BOARD", nameW)+fit("ABOUT", aboutW)+right("MEMBERS", memW)+right("NEW", newW)+right("LAST", lastW)),
+		sLine.Render(strings.Repeat("─", lw)),
+	}
+	rows := max(h-len(ll)-1, 1)
+	first := clamp(t.di-rows+1, 0, max(len(t.boards)-rows, 0))
+	for i := first; i < len(t.boards) && i < first+rows; i++ {
+		b := t.boards[i]
+		box, name := sDim.Render(fit("[ ]", boxW)), sText.Render(fit(b.Slug, nameW))
+		if b.Joined {
+			box, name = sGreen.Render(fit("[x]", boxW)), sStrong.Render(fit(b.Slug, nameW))
+		}
+		fresh := sDim.Render(right("·", newW))
+		if b.Unread > 0 {
+			fresh = sFlame.Render(right(fmt.Sprintf("%d", b.Unread), newW))
+		}
+		last := "·"
+		if !b.LastPostAt.IsZero() {
+			last = ago(b.LastPostAt, now)
+		}
+		line := box + name + sDim.Render(fit(b.About, max(aboutW-1, 0))+" ") +
+			sText.Render(right(fmt.Sprintf("%d", b.Members), memW)) + fresh + sDim.Render(right(last, lastW))
+		if i == t.di {
+			ll = append(ll, cursorRow(line, lw))
+		} else {
+			ll = append(ll, " "+line)
+		}
+	}
+	cols := [][]string{column(ll, lw, h)}
+
+	where := "boards"
+	if t.di < len(t.boards) {
+		b := t.boards[t.di]
+		where = "boards › " + b.Slug
+		if pw > 0 {
+			state := "not joined"
+			if b.Joined {
+				state = "joined"
+			}
+			pl := []string{" " + sStrong.Render(b.Slug), " " + sDim.Render(plural(b.Members, "member", "members")+" · "+state), ""}
+			for _, l := range wrap(b.About, pw-2) {
+				pl = append(pl, " "+sText.Render(l))
+			}
+			pl = append(pl, "", " "+sLabel.Render("THREADS"))
+			switch {
+			case b.LastPostAt.IsZero():
+				pl = append(pl, " "+sDim.Render("none yet"))
+			case b.Unread > 0:
+				pl = append(pl, " "+sFlame.Render(fmt.Sprintf("%d new", b.Unread))+sDim.Render(" · last post "+ago(b.LastPostAt, now)))
+			default:
+				pl = append(pl, " "+sDim.Render("last post "+ago(b.LastPostAt, now)))
+			}
+			pl = append(pl, "", " "+sLabel.Render("ROOM"))
+			room := b.Slug + " chat opens on the chat tab when you join."
+			if b.Joined {
+				room = b.Slug + " chat is on the chat tab."
+			}
+			for _, l := range wrap(room, pw-2) {
+				pl = append(pl, " "+sDim.Render(l))
+			}
+			pl = append(pl, "")
+			for _, l := range wrap("Joined boards sit down the left of the threads screen. You can read and post on any board without joining.", pw-2) {
+				pl = append(pl, " "+sDim.Render(l))
+			}
+			cols = append(cols, column(pl, pw, h))
+		}
+	}
+	hints := []hint{{"j/k", "move"}, {"space", "join or leave"}, {"enter", "open board"}, {"q", "back"}}
+	return joinCols(h, cols...), hints, where
 }
 
 func (t *threadsView) updateOpen(a *App, msg tea.KeyPressMsg) tea.Cmd {
@@ -198,6 +369,9 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 	if t.open != nil {
 		return t.viewOpen(a)
 	}
+	if t.dir {
+		return t.viewDir(a)
+	}
 	h := a.bodyH()
 	bw := 22
 	rest := a.w - bw - 1
@@ -209,8 +383,9 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 	}
 
 	// Boards.
-	bl := []string{" " + sLabel.Render("BOARDS")}
-	for i, b := range t.boards {
+	bl := []string{" " + sLabel.Render("YOUR BOARDS")}
+	for _, i := range t.side() {
+		b := t.boards[i]
 		name := b.Slug
 		count := ""
 		if b.Unread > 0 {
@@ -227,7 +402,7 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 			bl = append(bl, " "+sDim.Render(fit(" "+name, bw-1-len(count)-1))+sFlame.Render(count)+" ")
 		}
 	}
-	bl = append(bl, "", " "+sDim.Render("bright = joined"), " "+sDim.Render("space joins/leaves"))
+	bl = append(bl, "", " "+sStrong.Render("b")+sDim.Render(" all boards"))
 
 	// Thread list.
 	b := t.board()
@@ -307,11 +482,11 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 		cols = append(cols, column(pl, pw, h))
 	}
 
-	hints := []hint{{"j/k", "move"}, {"enter", "open"}, {"n", "new thread"}}
+	hints := []hint{{"j/k", "move"}, {"enter", "open"}, {"n", "new thread"}, {"b", "all boards"}}
 	if t.focus == focusBoards {
 		hints = append(hints, hint{"space", "join/leave"})
 	} else {
-		hints = append(hints, hint{"h", "boards"})
+		hints = append(hints, hint{"h", "your boards"})
 	}
 	hints = append(hints, hint{"?", "help"}, hint{"q", "quit"})
 	return joinCols(h, cols...), hints, title
