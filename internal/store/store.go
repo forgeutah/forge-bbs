@@ -579,6 +579,118 @@ func (s *Store) Threads(ctx context.Context, viewerID, boardID int64) ([]*Thread
 	return out, rows.Err()
 }
 
+// Feed lists the threads on every board the member has joined, most recently
+// active first.
+func (s *Store) Feed(ctx context.Context, viewerID int64) ([]*Thread, error) {
+	rows, err := s.db.QueryContext(ctx, threadSelect+` WHERE EXISTS
+		(SELECT 1 FROM board_members bm WHERE bm.board_id = t.board_id AND bm.member_id = ?1)
+		ORDER BY t.last_post_at DESC, t.id DESC LIMIT 200`, viewerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Thread
+	for rows.Next() {
+		t, err := scanThread(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// Notice is one post that concerns a member: someone answered a thread they
+// started or a reply they wrote, or mentioned them by handle.
+type Notice struct {
+	PostID      int64
+	ThreadID    int64
+	ThreadTitle string
+	BoardID     int64
+	BoardSlug   string
+	ByHandle    string
+	At          time.Time
+	// Why it concerns them. More than one can be true.
+	OnMyThread bool
+	ToMyReply  bool
+	Mention    bool
+	// Unread is true until the member has opened the thread past this post.
+	Unread bool
+}
+
+// noticeWindow is how far back notices go. Older ones drop off, read or not.
+const noticeWindow = 30 * 24 * time.Hour
+
+// Notices lists the posts that concern a member, newest first: replies on
+// their threads, replies to their own replies, and posts that mention
+// @handle. Their own posts never count. Nothing is stored for this: it is
+// read from the posts, and "unread" is the same mark threads already keep.
+func (s *Store) Notices(ctx context.Context, me *Member) ([]*Notice, error) {
+	at := "@" + strings.ToLower(me.Handle)
+	rows, err := s.db.QueryContext(ctx, `SELECT p.id, t.id, t.title, b.id, b.slug, m.handle, p.created_at,
+		t.author_id = ?1, COALESCE(pp.author_id, 0) = ?1, p.body,
+		p.id > COALESCE(r.last_post_id, 0)
+		FROM posts p
+		JOIN threads t ON t.id = p.thread_id
+		JOIN boards b ON b.id = t.board_id
+		JOIN members m ON m.id = p.author_id
+		LEFT JOIN posts pp ON pp.id = p.parent_id
+		LEFT JOIN thread_reads r ON r.thread_id = t.id AND r.member_id = ?1
+		WHERE p.author_id <> ?1 AND p.created_at >= ?2
+		  AND (t.author_id = ?1 OR pp.author_id = ?1 OR instr(lower(p.body), ?3) > 0)
+		ORDER BY p.id DESC LIMIT 300`, me.ID, s.now().Add(-noticeWindow).Unix(), at)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []*Notice
+	for rows.Next() {
+		var n Notice
+		var created int64
+		var body string
+		if err := rows.Scan(&n.PostID, &n.ThreadID, &n.ThreadTitle, &n.BoardID, &n.BoardSlug, &n.ByHandle, &created,
+			&n.OnMyThread, &n.ToMyReply, &body, &n.Unread); err != nil {
+			return nil, err
+		}
+		n.At = time.Unix(created, 0)
+		// The query matches "@dan" inside "@dana"; this is the exact test.
+		n.Mention = Mentions(body, me.Handle)
+		if n.OnMyThread || n.ToMyReply || n.Mention {
+			out = append(out, &n)
+		}
+	}
+	return out, rows.Err()
+}
+
+// Mentions reports whether body mentions the handle as @handle. The match
+// ignores case and must end where the handle ends: "@dan" is not a mention
+// of "dana", and "thanks @dana." is one of "dana".
+func Mentions(body, handle string) bool {
+	body, at := strings.ToLower(body), "@"+strings.ToLower(handle)
+	for from := 0; ; {
+		i := strings.Index(body[from:], at)
+		if i < 0 {
+			return false
+		}
+		end := from + i + len(at)
+		rest := body[end:]
+		isHandle := func(c byte) bool {
+			return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-'
+		}
+		switch {
+		case rest == "":
+			return true
+		case isHandle(rest[0]):
+			// A longer handle that starts the same way.
+		case rest[0] == '.' && len(rest) > 1 && isHandle(rest[1]):
+			// A dot inside a longer handle, as in @dana.w.
+		default:
+			return true
+		}
+		from = end
+	}
+}
+
 // Thread returns one thread.
 func (s *Store) Thread(ctx context.Context, viewerID, threadID int64) (*Thread, error) {
 	return scanThread(s.db.QueryRowContext(ctx, threadSelect+` WHERE t.id = ?2`, viewerID, threadID))

@@ -156,6 +156,7 @@ func (c *composer) submit(a *App) tea.Cmd {
 			a.threads.bi = i
 		}
 	}
+	a.threads.mode = viewBoard
 	a.reloadBoards()
 	a.reloadThreads()
 	for i, th := range a.threads.list {

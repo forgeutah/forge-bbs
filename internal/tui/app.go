@@ -62,6 +62,7 @@ func New(ctx context.Context, st *store.Store, h *hub.Hub, me *store.Member, wid
 			break
 		}
 	}
+	a.reloadNotices()
 	a.reloadThreads()
 	a.chat.buildRooms(a.threads.boards)
 	a.reloadChat()
@@ -194,7 +195,9 @@ func (a *App) onEvent(e hub.Event) {
 		}
 	case hub.Thread:
 		a.reloadBoards()
-		if b := a.threads.board(); b != nil && b.ID == e.BoardID {
+		a.reloadNotices()
+		// The feed and notifications span boards, so any post can change them.
+		if b := a.threads.board(); a.threads.mode != viewBoard || (b != nil && b.ID == e.BoardID) {
 			a.reloadThreads()
 		}
 		if a.threads.open != nil && a.threads.open.ID == e.ThreadID {
@@ -266,6 +269,10 @@ func (a *App) topBar() string {
 					label += fmt.Sprintf(" (%d)", n)
 				}
 			}
+			// On another tab, unread notifications show on the threads tab.
+			if tab(i) == tabThreads && a.threads.unseen > 0 {
+				label += fmt.Sprintf(" (%d)", a.threads.unseen)
+			}
 			b.WriteString(sBar.Render(" " + label + " "))
 		}
 	}
@@ -311,6 +318,8 @@ func (a *App) helpView() (string, []hint, string) {
 		{"", ""},
 		{"threads", ""},
 		{"b", "list every board; space there joins or leaves one"},
+		{"your feed", "top of the left column: every thread on your boards, newest first"},
+		{"notifications", "under it: replies to what you wrote, and @mentions, by board"},
 		{"n", "start a thread on this board"},
 		{"r", "reply to the selected post; R replies to the thread"},
 		{"+", "mark the selected reply helpful"},
@@ -355,22 +364,17 @@ func (a *App) reloadBoards() {
 }
 
 func (a *App) reloadThreads() {
-	b := a.threads.board()
-	if b == nil {
-		a.threads.list = nil
-		return
-	}
 	// Keep the cursor on the same thread when the list reorders under it.
 	var keep int64
 	if t := a.threads.current(); t != nil {
 		keep = t.ID
 	}
-	list, err := a.st.Threads(a.ctx, a.me.ID, b.ID)
+	list, notes, err := a.loadList()
 	if err != nil {
 		a.fail(err)
 		return
 	}
-	a.threads.list = list
+	a.threads.list, a.threads.notes = list, notes
 	a.threads.ti = clamp(a.threads.ti, 0, len(list)-1)
 	for i, t := range list {
 		if t.ID == keep {
@@ -418,6 +422,7 @@ func (a *App) reloadPosts() {
 	a.threads.pi = clamp(a.threads.pi, 0, len(posts)-1)
 	a.threads.selectPost(keep)
 	a.fail(a.st.MarkRead(a.ctx, t.ID, a.me.ID))
+	a.reloadNotices()
 	a.threads.keepVisible(a)
 }
 

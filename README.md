@@ -174,6 +174,12 @@ Palette, as in `internal/tui/styles.go`: backgrounds `#0B0E13`, `#11151C`,
   every board with a checkbox to join or leave it. Start a thread (discussion, question or show), reply,
   mark a reply helpful, accept an answer on your own thread. Unread threads
   are marked, per person.
+- **Your feed and notifications.** At the top of the left column. The feed
+  is every thread on the boards you have joined, newest activity first.
+  Notifications are replies to your threads and posts, and `@handle`
+  mentions, from the last 30 days: one row a thread, grouped by board.
+  Nothing is stored for them; they are read from the posts, and "new" is
+  the same read mark threads already keep.
 - **Chat.** A lobby plus one room per board you have joined. Nobody creates
   rooms. Messages are live for everyone connected and are deleted after seven
   days. Select a run of messages and press `t` to turn them into a thread.

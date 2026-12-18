@@ -21,11 +21,19 @@ type threadsView struct {
 	boards []*store.Board
 	bi     int
 	// dir is the all-boards directory, opened with b. di is its cursor.
-	dir   bool
-	di    int
+	dir bool
+	di  int
+	// mode is what list holds: a board's threads, the feed, or
+	// notifications. notes lines up with list when it is notifications.
+	mode  int
 	list  []*store.Thread
+	notes []noteRow
 	ti    int
 	focus int
+	// noteRows is the latest notifications, and unseen how many of the
+	// posts behind them are unread. Kept current whatever is on screen.
+	noteRows []noteRow
+	unseen   int
 
 	preview []*store.Post
 
@@ -53,7 +61,7 @@ func (t *threadsView) board() *store.Board {
 func (t *threadsView) side() []int {
 	var out []int
 	for i, b := range t.boards {
-		if b.Joined || i == t.bi {
+		if b.Joined || (i == t.bi && t.mode == viewBoard) {
 			out = append(out, i)
 		}
 	}
@@ -98,7 +106,9 @@ func (t *threadsView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 		t.openDir(a)
 		return nil
 	case "m":
-		if b := t.board(); b != nil {
+		if t.mode != viewBoard {
+			t.markListRead(a)
+		} else if b := t.board(); b != nil {
 			t.markRead(a, b)
 		}
 		return nil
@@ -106,6 +116,10 @@ func (t *threadsView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 		t.markRead(a, nil)
 		return nil
 	case "n":
+		if t.mode != viewBoard {
+			a.say("a thread starts on a board: pick one on the left, then n")
+			return nil
+		}
 		if b := t.board(); b != nil {
 			a.compose = newThreadComposer(a, b, "", "")
 			return a.compose.focus()
@@ -122,7 +136,7 @@ func (t *threadsView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 				t.focus = focusList
 			}
 		case "space":
-			if b := t.board(); b != nil {
+			if b := t.board(); b != nil && t.mode == viewBoard {
 				a.fail(a.st.SetJoined(a.ctx, b.ID, a.me.ID, !b.Joined))
 				a.reloadBoards()
 				a.chat.buildRooms(t.boards)
@@ -146,8 +160,17 @@ func (t *threadsView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 		t.focus = focusBoards
 	case "enter", "l", "right":
 		if cur := t.current(); cur != nil {
+			// From notifications, land on the post that is the news.
+			var land int64
+			if t.mode == viewNotes && t.ti < len(t.notes) {
+				land = t.notes[t.ti].post
+			}
 			t.open, t.pi, t.scroll = cur, 0, 0
 			a.reloadPosts()
+			if land != 0 {
+				t.selectPost(land)
+				t.keepVisible(a)
+			}
 			a.reloadBoards()
 		}
 	}
@@ -155,18 +178,21 @@ func (t *threadsView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 }
 
 func (t *threadsView) moveBoard(a *App, d int) {
-	side := t.side()
+	stops := t.sideStops()
 	at := 0
-	for i, bi := range side {
-		if bi == t.bi {
+	for i, s := range stops {
+		if s.mode == t.mode && (s.mode != viewBoard || s.bi == t.bi) {
 			at = i
 		}
 	}
-	next := side[clamp(at+d, 0, len(side)-1)]
-	if next == t.bi {
+	next := stops[clamp(at+d, 0, len(stops)-1)]
+	if next == stops[at] {
 		return
 	}
-	t.bi, t.ti = next, 0
+	t.mode, t.ti = next.mode, 0
+	if next.mode == viewBoard {
+		t.bi = next.bi
+	}
 	a.reloadThreads()
 }
 
@@ -190,6 +216,7 @@ func (t *threadsView) markRead(a *App, b *store.Board) {
 		return
 	}
 	a.reloadBoards()
+	a.reloadNotices()
 	a.reloadThreads()
 	a.say("marked %s read", what)
 }
@@ -230,7 +257,7 @@ func (t *threadsView) updateDir(a *App, msg tea.KeyPressMsg) tea.Cmd {
 		}
 	case "enter", "l", "right":
 		if t.di < len(t.boards) {
-			t.dir, t.bi, t.ti = false, t.di, 0
+			t.dir, t.mode, t.bi, t.ti = false, viewBoard, t.di, 0
 			a.reloadThreads()
 			t.focus = focusBoards
 			if len(t.list) > 0 {
@@ -436,58 +463,130 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 		pw = rest - lw - 1
 	}
 
-	// Boards.
-	bl := []string{" " + sLabel.Render("YOUR BOARDS")}
+	// Left column: the feed and notifications, then the member's boards.
+	sideRow := func(name string, count int, here, bright bool) string {
+		c := ""
+		if count > 0 {
+			c = fmt.Sprintf("%d", count)
+		}
+		label := fit(" "+name, bw-1-len(c)-1)
+		switch {
+		case here && t.focus == focusBoards:
+			return cursorRow(sStrong.Render(label)+sFlame.Render(c)+" ", bw)
+		case here:
+			return sFlame.Render("▌") + sStrong.Render(label) + sFlame.Render(c) + " "
+		case bright:
+			return " " + sText.Render(label) + sFlame.Render(c) + " "
+		}
+		return " " + sDim.Render(label) + sFlame.Render(c) + " "
+	}
+	bl := []string{
+		sideRow("your feed", t.feedUnread(), t.mode == viewFeed, true),
+		sideRow("notifications", t.unseen, t.mode == viewNotes, true),
+		"",
+		" " + sLabel.Render("YOUR BOARDS"),
+	}
 	for _, i := range t.side() {
 		b := t.boards[i]
-		name := b.Slug
-		count := ""
-		if b.Unread > 0 {
-			count = fmt.Sprintf("%d", b.Unread)
-		}
-		switch {
-		case i == t.bi && t.focus == focusBoards:
-			bl = append(bl, cursorRow(sStrong.Render(fit(" "+name, bw-1-len(count)-1))+sFlame.Render(count)+" ", bw))
-		case i == t.bi:
-			bl = append(bl, sFlame.Render("▌")+sStrong.Render(fit(" "+name, bw-1-len(count)-1))+sFlame.Render(count)+" ")
-		case b.Joined:
-			bl = append(bl, " "+sText.Render(fit(" "+name, bw-1-len(count)-1))+sFlame.Render(count)+" ")
-		default:
-			bl = append(bl, " "+sDim.Render(fit(" "+name, bw-1-len(count)-1))+sFlame.Render(count)+" ")
-		}
+		bl = append(bl, sideRow(b.Slug, b.Unread, t.mode == viewBoard && i == t.bi, b.Joined))
 	}
 	bl = append(bl, "", " "+sStrong.Render("b")+sDim.Render(" all boards"))
 
 	// Thread list.
-	b := t.board()
 	var ll []string
 	title := ""
-	if b != nil {
-		title = b.Slug
-		state := "not joined"
-		if b.Joined {
-			state = "joined"
+	empty := []string{"No threads here yet.", "Press n to start the first one."}
+	switch t.mode {
+	case viewFeed:
+		title = "your feed"
+		ll = append(ll, between(" "+sStrong.Render("your feed"), sDim.Render(plural(len(t.list), "thread", "threads")+" "), lw),
+			" "+sDim.Render(fit("Threads on your boards, newest first.", lw-2)),
+			sLine.Render(strings.Repeat("─", lw)))
+		empty = []string{"Nothing on your boards yet.", "Press b to see every board and join more."}
+	case viewNotes:
+		title = "notifications"
+		state := "nothing new"
+		if t.unseen > 0 {
+			state = fmt.Sprintf("%d new", t.unseen)
 		}
-		ll = append(ll, between(" "+sStrong.Render(b.Slug)+sDim.Render("  "+plural(b.Members, "member", "members")), sDim.Render(state+" "), lw))
-		ll = append(ll, " "+sDim.Render(fit(b.About, lw-2)))
-		ll = append(ll, sLine.Render(strings.Repeat("─", lw)))
+		ll = append(ll, between(" "+sStrong.Render("notifications"), sDim.Render(state+" "), lw),
+			" "+sDim.Render(fit("Replies to you, and @mentions.", lw-2)),
+			sLine.Render(strings.Repeat("─", lw)))
+		empty = []string{"Nothing for you yet.", "Replies to what you write, and @mentions, show up here."}
+	default:
+		if b := t.board(); b != nil {
+			title = b.Slug
+			state := "not joined"
+			if b.Joined {
+				state = "joined"
+			}
+			ll = append(ll, between(" "+sStrong.Render(b.Slug)+sDim.Render("  "+plural(b.Members, "member", "members")), sDim.Render(state+" "), lw))
+			ll = append(ll, " "+sDim.Render(fit(b.About, lw-2)))
+			ll = append(ll, sLine.Render(strings.Repeat("─", lw)))
+		}
 	}
 	if len(t.list) == 0 {
-		ll = append(ll, "", " "+sDim.Render("No threads here yet."), " "+sDim.Render("Press n to start the first one."))
+		ll = append(ll, "", " "+sDim.Render(empty[0]), " "+sDim.Render(empty[1]))
 	}
-	const per = 3
-	rows := max((h-len(ll)-2)/per, 1)
-	first := clamp(t.ti-rows+1, 0, max(len(t.list)-rows, 0))
 	now := a.now()
-	for i := first; i < len(t.list) && i < first+rows; i++ {
+	inNotes := t.mode == viewNotes && len(t.notes) == len(t.list)
+	// Notifications are grouped by board: a heading where the board changes.
+	heading := func(i int) (string, bool) {
+		if !inNotes {
+			return "", false
+		}
+		slug := t.notes[i].boardSlug
+		fresh := 0
+		for _, r := range t.notes {
+			if r.boardSlug == slug {
+				fresh += r.unread
+			}
+		}
+		h := " " + sLabel.Render(strings.ToUpper(slug))
+		if fresh > 0 {
+			h += sFlame.Render(fmt.Sprintf("  %d new", fresh))
+		}
+		return h, i == 0 || t.notes[i-1].boardSlug != slug
+	}
+	height := func(i int) int {
+		if _, starts := heading(i); starts {
+			return 4
+		}
+		return 3
+	}
+	// Show as many rows above the cursor as fit, so it is never off screen.
+	// One row is kept back for a heading on a group that starts above the
+	// first row shown.
+	avail := h - 2 - len(ll) - 1
+	first := clamp(t.ti, 0, max(len(t.list)-1, 0))
+	for used := 0; first > 0; first-- {
+		if used += height(first); used+height(first-1) > avail {
+			break
+		}
+	}
+	for i := first; i < len(t.list) && len(ll) < h-2; i++ {
 		th := t.list[i]
-		age := sDim.Render(ago(th.LastPostAt, now) + " ")
+		if head, starts := heading(i); starts || (inNotes && i == first) {
+			ll = append(ll, head)
+		}
+		at, mark, meta, bold := th.LastPostAt, glyph(th), threadMeta(th), th.Unread
+		switch {
+		case inNotes:
+			r := t.notes[i]
+			at, meta, bold = r.at, r.summary(), r.unread > 0
+			mark = sDim.Render("·")
+			if bold {
+				mark = sFlame.Render("●")
+			}
+		case t.mode == viewFeed:
+			meta = th.BoardSlug + " · " + meta
+		}
 		style := sText
-		if th.Unread || i == t.ti {
+		if bold || i == t.ti {
 			style = sStrong
 		}
-		line1 := between(glyph(th)+" "+style.Render(th.Title), age, lw-1)
-		line2 := sDim.Render(fit("  "+threadMeta(th), lw-1))
+		line1 := between(mark+" "+style.Render(th.Title), sDim.Render(ago(at, now)+" "), lw-1)
+		line2 := sDim.Render(fit("  "+meta, lw-1))
 		if i == t.ti && t.focus == focusList {
 			ll = append(ll, cursorRow(line1, lw), cursorRow(line2, lw))
 		} else {
@@ -499,8 +598,11 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 	for len(ll) < h-2 {
 		ll = append(ll, "")
 	}
-	ll = append(ll[:h-2], sLine.Render(strings.Repeat("─", lw)),
-		" "+sFlame.Render("●")+sDim.Render(" new  ")+sGreen.Render("✓")+sDim.Render(" answered  ")+sAmber.Render("?")+sDim.Render(" open question  ")+sCyan.Render("◆")+sDim.Render(" show"))
+	legend := " " + sFlame.Render("●") + sDim.Render(" new  ") + sGreen.Render("✓") + sDim.Render(" answered  ") + sAmber.Render("?") + sDim.Render(" open question  ") + sCyan.Render("◆") + sDim.Render(" show")
+	if inNotes {
+		legend = " " + sFlame.Render("●") + sDim.Render(" new  · read, kept for 30 days  ") + sStrong.Render("m") + sDim.Render(" mark all read")
+	}
+	ll = append(ll[:h-2], sLine.Render(strings.Repeat("─", lw)), legend)
 
 	cols := [][]string{column(bl, bw, h), column(ll, lw, h)}
 
