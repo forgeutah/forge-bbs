@@ -326,3 +326,88 @@ func TestReplyParents(t *testing.T) {
 		t.Fatalf("reply to a missing post: %v", err)
 	}
 }
+
+func TestMentions(t *testing.T) {
+	for _, c := range []struct {
+		body, handle string
+		want         bool
+	}{
+		{"hey @dana look", "dana", true},
+		{"thanks @dana.", "dana", true},
+		{"(@Dana)", "dana", true},
+		{"@dana", "dana", true},
+		{"ask @dana.w about it", "dana", false},
+		{"ask @dana.w about it", "dana.w", true},
+		{"ask @danaw", "dana", false},
+		{"ask @dana-w", "dana", false},
+		{"mail dana@example.com", "dana", false},
+		{"@danab and then @dana", "dana", true},
+		{"no handles here", "dana", false},
+	} {
+		if got := Mentions(c.body, c.handle); got != c.want {
+			t.Errorf("Mentions(%q, %q) = %v, want %v", c.body, c.handle, got, c.want)
+		}
+	}
+}
+
+func TestFeedAndNotices(t *testing.T) {
+	ctx := context.Background()
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	clock := time.Now()
+	st.now = func() time.Time { return clock }
+	ann, _ := st.UpsertMember(ctx, Identity{ForgeUserID: 1, Email: "ann@example.com", Name: "Ann"})
+	bob, _ := st.UpsertMember(ctx, Identity{ForgeUserID: 2, Email: "bob@example.com", Name: "Bob"})
+	boards, _ := st.Boards(ctx, ann.ID)
+	general, ai := boards[0].ID, boards[1].ID
+
+	mine, _ := st.CreateThread(ctx, general, ann.ID, "Ann's", KindDiscussion, "hello")
+	clock = clock.Add(time.Minute)
+	elsewhere, _ := st.CreateThread(ctx, ai, bob.ID, "On ai", KindDiscussion, "not on ann's boards, but hi @ann")
+
+	// The feed holds joined boards only.
+	feed, _ := st.Feed(ctx, ann.ID)
+	if len(feed) != 1 || feed[0].ID != mine {
+		t.Fatalf("feed = %d threads, want only the one in general", len(feed))
+	}
+	st.SetJoined(ctx, ai, ann.ID, true)
+	if feed, _ = st.Feed(ctx, ann.ID); len(feed) != 2 || feed[0].ID != elsewhere {
+		t.Fatalf("after joining ai the newer thread should lead the feed")
+	}
+
+	// A mention counts wherever it is; a reply on her thread counts; her
+	// own posts do not.
+	clock = clock.Add(time.Minute)
+	reply, _ := st.Reply(ctx, mine, 0, bob.ID, "welcome")
+	notes, err := st.Notices(ctx, ann)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Ann answers. Replying counts as having read the thread that far, so
+	// the notices above were taken first.
+	st.Reply(ctx, mine, reply, ann.ID, "thanks bob")
+	if len(notes) != 2 {
+		t.Fatalf("ann has %d notices, want 2", len(notes))
+	}
+	if n := notes[0]; n.PostID != reply || !n.OnMyThread || n.Mention || !n.Unread || n.ByHandle != "bob" || n.BoardSlug != "general" {
+		t.Fatalf("reply notice = %+v", n)
+	}
+	if n := notes[1]; n.ThreadID != elsewhere || !n.Mention || n.OnMyThread {
+		t.Fatalf("mention notice = %+v", n)
+	}
+	// Bob is told Ann answered his reply.
+	if bn, _ := st.Notices(ctx, bob); len(bn) != 1 || !bn[0].ToMyReply || bn[0].OnMyThread {
+		t.Fatalf("bob's notices = %+v", bn)
+	}
+	// Reading the thread clears it; a month on, it drops off.
+	if notes, _ = st.Notices(ctx, ann); notes[0].Unread || !notes[1].Unread {
+		t.Fatalf("after reading: %+v %+v", notes[0], notes[1])
+	}
+	clock = clock.Add(31 * 24 * time.Hour)
+	if notes, _ = st.Notices(ctx, ann); len(notes) != 0 {
+		t.Fatalf("%d notices survive past the window", len(notes))
+	}
+}
