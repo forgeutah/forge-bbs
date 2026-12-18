@@ -512,15 +512,30 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 			for _, l := range wrap(cur.Title, inner) {
 				pl = append(pl, " "+sStrong.Render(l))
 			}
-			pl = append(pl, " "+sDim.Render(fmt.Sprintf("@%s · %s · %s", cur.AuthorHandle, ago(cur.CreatedAt, now), plural(cur.Replies, "reply", "replies"))), "")
-			for _, l := range renderBody(t.preview[0].Body, inner) {
-				pl = append(pl, " "+l)
-			}
-			if n := len(t.preview); n > 1 {
-				last := t.preview[n-1]
-				pl = append(pl, "", sLine.Render(strings.Repeat("─", pw)), " "+sLabel.Render("LATEST"), " "+sCyan.Render("@"+last.AuthorHandle)+sDim.Render(" · "+ago(last.CreatedAt, now)))
-				for _, l := range renderBody(last.Body, inner) {
-					pl = append(pl, " "+l)
+			pl = append(pl, " "+sDim.Render(plural(cur.Replies, "reply", "replies")), sLine.Render(strings.Repeat("─", pw)))
+			// The whole thread, in the order and nesting it has when open.
+			// It is not scrollable here: what does not fit is counted in
+			// the footer, and enter opens it.
+			posts, depth := threadTree(t.preview)
+			shown := 0
+			for i, p := range posts {
+				indent := strings.Repeat(" ", clamp(2*depth[i], 0, min(8, max(inner-24, 0))))
+				head := sCyan.Render("@"+p.AuthorHandle) + sDim.Render(" · "+ago(p.CreatedAt, now))
+				if p.ID == cur.AnswerPostID {
+					head += "  " + sGreen.Render("✓ answer")
+				}
+				block := []string{" " + indent + head}
+				for _, l := range renderBody(p.Body, inner-len(indent)) {
+					block = append(block, " "+indent+l)
+				}
+				// Room for this post, plus the footer row.
+				if len(pl)+len(block) > h-1 && shown > 0 {
+					break
+				}
+				pl = append(pl, block...)
+				shown++
+				if i < len(posts)-1 {
+					pl = append(pl, sLine.Render(strings.Repeat("─", pw)))
 				}
 			}
 			// Footer pinned to the bottom of the preview.
@@ -528,8 +543,12 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 				pl = append(pl, "")
 			}
 			foot := sStrong.Render("enter") + sDim.Render(" to open")
-			if more := len(t.preview) - 2; more > 0 {
-				foot = sDim.Render(plural(more, "more reply", "more replies")+" · ") + foot
+			switch more := len(posts) - shown; {
+			case more > 0:
+				foot = sDim.Render("↓ "+plural(more, "more post", "more posts")+" · ") + foot
+			case len(pl) > h-1:
+				// One long post ran past the bottom.
+				foot = sDim.Render("↓ more · ") + foot
 			}
 			pl = append(pl[:h-1], " "+foot)
 		}

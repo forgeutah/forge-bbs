@@ -659,3 +659,57 @@ func TestRepliesNestAsDeepAsTheConversationGoes(t *testing.T) {
 		}
 	}
 }
+
+// On the thread list, the pane on the right shows the selected thread from
+// the top: every post, nested as it is when open, as far as there is room.
+func TestPreviewShowsTheWholeThread(t *testing.T) {
+	w := newWorld(t)
+	a := w.join(t, 1, "tomk")
+	press(a, "esc", "n", "Preview me", "tab", "the opening post", "ctrl+s", "enter")
+	press(a, "r", "first reply", "ctrl+s", "r", "nested under first", "ctrl+s", "R", "second reply", "ctrl+s", "h")
+	if a.threads.open != nil {
+		t.Fatal("still inside the thread")
+	}
+	mustContain(t, a, "Preview me", "3 replies", "the opening post", "first reply", "nested under first", "second reply", "enter to open")
+	s := screen(a)
+	if strings.Contains(s, "LATEST") || strings.Contains(s, "more post") {
+		t.Fatalf("a thread that fits should show whole, with no summary:\n%s", s)
+	}
+	// Reading order, with the nested reply pushed right of the one it answers.
+	col := map[string]int{}
+	row := map[string]int{}
+	for y, l := range strings.Split(s, "\n") {
+		_, pane, ok := strings.Cut(l[strings.LastIndex(l, "│")+1:], "")
+		if !ok {
+			continue
+		}
+		for _, body := range []string{"the opening post", "first reply", "nested under first", "second reply"} {
+			if i := strings.Index(pane, body); i >= 0 {
+				col[body], row[body] = i, y
+			}
+		}
+	}
+	if !(row["the opening post"] < row["first reply"] && row["first reply"] < row["nested under first"] && row["nested under first"] < row["second reply"]) {
+		t.Fatalf("posts are out of order: %v", row)
+	}
+	if !(col["nested under first"] > col["first reply"] && col["first reply"] == col["second reply"] && col["first reply"] > col["the opening post"]) {
+		t.Fatalf("nesting is not shown: %v", col)
+	}
+	dump(t, "12-preview", a)
+
+	// More than fits: the rest is counted, and every row is still full width.
+	press(a, "l")
+	for i := range 30 {
+		press(a, "R", fmt.Sprintf("reply number %d", i), "ctrl+s")
+	}
+	press(a, "h")
+	mustContain(t, a, "the opening post", "more posts · enter to open")
+	if strings.Contains(screen(a), "reply number 29") {
+		t.Fatal("the last reply is shown though the thread does not fit: the preview should read from the top")
+	}
+	for i, l := range strings.Split(screen(a), "\n") {
+		if got := ansi.StringWidth(l); got != a.w {
+			t.Fatalf("line %d is %d wide, want %d", i, got, a.w)
+		}
+	}
+}
