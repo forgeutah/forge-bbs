@@ -10,10 +10,9 @@ import (
 	"github.com/forgeutah/forge-bbs/internal/store"
 )
 
-// Form stops, in tab order. The boards row only exists on a first connection.
+// Form stops, in tab order.
 const (
-	stopBoards = iota - 1
-	stopHandle
+	stopHandle = iota
 	stopHelps
 	stopLearning
 	stopMentor
@@ -23,16 +22,13 @@ const (
 )
 
 // profileForm edits the member's own profile. On a first connection it is
-// the welcome screen, and also lets them pick boards.
+// the welcome screen. Boards are not chosen here: a new member starts in
+// general and joins others from the boards list.
 type profileForm struct {
 	first  bool
 	inputs [3]textinput.Model // handle, helps, learning
 	toggle [3]bool            // mentor, pair, talk
 	field  int
-
-	boards []*store.Board
-	picks  map[int64]bool
-	bcur   int
 }
 
 var (
@@ -40,8 +36,8 @@ var (
 	toggleLabels  = [3]string{"mentoring", "pairing", "giving a talk"}
 )
 
-func newProfileForm(m *store.Member, boards []*store.Board, first bool) *profileForm {
-	f := &profileForm{first: first, toggle: [3]bool{m.OpenMentor, m.OpenPair, m.OpenTalk}, picks: map[int64]bool{}}
+func newProfileForm(m *store.Member, first bool) *profileForm {
+	f := &profileForm{first: first, toggle: [3]bool{m.OpenMentor, m.OpenPair, m.OpenTalk}}
 	values := [3]string{m.Handle, m.Helps, m.Learning}
 	hints := [3]string{"how people @ you", "go, postgres, distributed systems", "rust, ml infra"}
 	for i := range f.inputs {
@@ -55,13 +51,6 @@ func newProfileForm(m *store.Member, boards []*store.Board, first bool) *profile
 		f.inputs[i] = ti
 	}
 	f.inputs[0].CharLimit = 20
-	if first {
-		f.boards = boards
-		for _, b := range boards {
-			f.picks[b.ID] = b.Joined
-		}
-		f.field = stopBoards
-	}
 	f.focus()
 	return f
 }
@@ -87,15 +76,9 @@ func (f *profileForm) passthrough(msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
-// move steps to the next or previous stop, skipping the boards row when the
-// form does not have one.
+// move steps to the next or previous stop, wrapping round.
 func (f *profileForm) move(d int) tea.Cmd {
-	lo := stopHandle
-	if f.first {
-		lo = stopBoards
-	}
-	n := stopCount - lo
-	f.field = lo + ((f.field-lo+d)%n+n)%n
+	f.field = ((f.field+d)%stopCount + stopCount) % stopCount
 	return f.focus()
 }
 
@@ -105,7 +88,7 @@ func (f *profileForm) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 	case "esc":
 		a.profile = nil
 		if f.first {
-			a.say("skipped for now; press 3 then e to fill in your profile")
+			a.say("skipped for now. 3 then e edits your profile, b lists all boards")
 		}
 		return nil
 	case "ctrl+s":
@@ -121,19 +104,6 @@ func (f *profileForm) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 		return f.move(1)
 	}
 	switch {
-	case f.field == stopBoards:
-		switch key {
-		case "left", "h":
-			f.bcur = clamp(f.bcur-1, 0, len(f.boards)-1)
-		case "right", "l":
-			f.bcur = clamp(f.bcur+1, 0, len(f.boards)-1)
-		case "space":
-			if f.bcur < len(f.boards) {
-				id := f.boards[f.bcur].ID
-				f.picks[id] = !f.picks[id]
-			}
-		}
-		return nil
 	case f.field >= stopMentor:
 		if key == "space" {
 			f.toggle[f.field-stopMentor] = !f.toggle[f.field-stopMentor]
@@ -157,11 +127,6 @@ func (f *profileForm) save(a *App) tea.Cmd {
 		f.field = stopHandle
 		return f.focus()
 	}
-	for _, b := range f.boards {
-		if f.picks[b.ID] != b.Joined {
-			a.fail(a.st.SetJoined(a.ctx, b.ID, a.me.ID, f.picks[b.ID]))
-		}
-	}
 	a.profile = nil
 	a.reloadMe()
 	a.reloadBoards()
@@ -169,7 +134,7 @@ func (f *profileForm) save(a *App) tea.Cmd {
 	a.reloadPeople()
 	a.hub.Publish(hub.Event{Kind: hub.Profile, MemberID: a.me.ID})
 	if f.first {
-		a.say("welcome, @%s. press ? for keys", a.me.Handle)
+		a.say("welcome, @%s. you are in general. b lists all boards, ? shows keys", a.me.Handle)
 	} else {
 		a.say("profile saved")
 	}
@@ -231,7 +196,6 @@ func (f *profileForm) view(a *App) (string, []hint, string) {
 		return strings.Join(lines, "\n"), []hint{{"tab", "next field"}, {"space", "toggle"}, {"ctrl+s", "save"}, {"esc", "cancel"}}, "your profile"
 	}
 
-	onBoards := f.field == stopBoards
 	lines := []string{
 		"",
 		"  " + sStrong.Render("FORGE UTAH"),
@@ -241,34 +205,12 @@ func (f *profileForm) view(a *App) (string, []hint, string) {
 		"      " + sText.Render("Signed in as "+a.me.Name+" ("+a.me.Email+")"),
 		"      " + sGreen.Render("Your SSH key is linked to your Forge account. No password needed."),
 		"",
-		step(2, "boards", "space to toggle, ←/→ to move", !onBoards, onBoards),
+		step(2, "profile", "this is how people find you", false, true),
 	}
-	// Board checkboxes, wrapped to the terminal.
-	row, width := "      ", 6
-	for i, b := range f.boards {
-		box := "[ ] "
-		if f.picks[b.ID] {
-			box = "[x] "
-		}
-		item := box + b.Slug
-		if width+len(item)+3 > a.w-2 && width > 6 {
-			lines = append(lines, row)
-			row, width = "      ", 6
-		}
-		switch {
-		case onBoards && i == f.bcur:
-			row += sFlame.Underline(true).Render(item)
-		case f.picks[b.ID]:
-			row += sStrong.Render(item)
-		default:
-			row += sDim.Render(item)
-		}
-		row += "   "
-		width += len(item) + 3
-	}
-	lines = append(lines, row, "")
-	lines = append(lines, step(3, "profile", "this is how people find you", false, !onBoards))
 	lines = append(lines, f.fields()...)
-	lines = append(lines, "", "      "+sDim.Render("Separate skills with commas. You can change all of this later."))
-	return strings.Join(lines, "\n"), []hint{{"tab", "next"}, {"space", "toggle"}, {"ctrl+s", "join"}, {"esc", "skip for now"}}, "welcome"
+	lines = append(lines, "",
+		"      "+sDim.Render("Separate skills with commas. You can change all of this later."),
+		"",
+		"      "+sText.Render("You start in the ")+sStrong.Render("general")+sText.Render(" board. Press ")+sStrong.Render("b")+sText.Render(" on the threads screen to see every board and join more."))
+	return strings.Join(lines, "\n"), []hint{{"tab", "next"}, {"space", "toggle"}, {"ctrl+s", "save"}, {"esc", "skip for now"}}, "welcome"
 }

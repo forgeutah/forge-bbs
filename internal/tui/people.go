@@ -130,7 +130,7 @@ func (p *peopleView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 			a.reloadPeople()
 		}
 	case "e":
-		a.profile = newProfileForm(a.me, nil, false)
+		a.profile = newProfileForm(a.me, false)
 		return a.profile.focus()
 	}
 	return nil

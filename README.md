@@ -17,7 +17,7 @@ undecided. Delete it once it is out of date.
 
 | Repo | Path | State |
 | --- | --- | --- |
-| forge-bbs | `~/Code/forgeutah/forge-bbs` | New. **Not a git repo yet**, nothing committed or pushed. |
+| forge-bbs | `~/Code/forgeutah/forge-bbs` | New. One local commit on `main`, no remote, nothing pushed. |
 | forge-proxy | `~/Code/forgeutah/forge-proxy` | Existing repo (`github.com/forgeutah/forge-proxy`), branch `main` at `86e4cb8`. The SSH service API that forge-bbs needs is **uncommitted in the working tree**. |
 
 forge-proxy is also called the "forge IAP". A third repo, forge-forum (a web
@@ -54,17 +54,15 @@ environment. None of that has been done.
 
 ### What has been checked, and how
 
-All of the code was written and tested in a sandbox that could not download
-Go modules, so:
+The code was written in a sandbox that could not download Go modules. Since
+then, on the Mac with the real dependencies (2026-12-17):
 
-- **Neither test suite has run on a real machine with the real dependencies.**
-  Run `go test -race ./...` in both repos first.
-- In the sandbox, both suites passed with `github.com/mattn/go-sqlite3`
-  standing in for `modernc.org/sqlite`. The code in these repos imports
-  `modernc.org/sqlite` (`internal/store/driver.go` here); only the test run
-  used the stand-in. One existing forge-proxy test (a cascade delete) failed
-  there because the stand-in ignores the `foreign_keys` pragma. It should
-  pass with the real driver; check that it does.
+- forge-bbs: `go test -race ./...` passes.
+- forge-proxy, with the uncommitted SSH service change: everything passes
+  except `TestAccessLogMiddleware_SupportsProtocolUpgrade` in
+  `internal/httplog`, which fails only under `-race`. The race is in that
+  test's own log buffer, in code already on `main`, not in the SSH service
+  change. The cascade-delete test passes with the real driver.
 - `go mod tidy` has been run here on the Mac (`go.mod` and `go.sum` exist),
   and the app has been run locally in dev mode.
 - The screens were checked by text dumps and by one screenshot taken before
@@ -72,46 +70,30 @@ Go modules, so:
   looked at the fixed colors in a real terminal yet.
 - The sign-in flow has only run against the fake proxy in
   `cmd/forge-bbs/e2e_test.go`, never against a real forge-proxy.
-- `FORGE_BBS_PROXY_PROTOCOL=1` is covered by wiring only. It has not been
-  tried behind a real forwarder.
+- `FORGE_BBS_PROXY_PROTOCOL=1` has an end-to-end test with a PROXY v1
+  header. It has not been tried behind Fly's real proxy.
 - There is no Makefile. Use the `go` commands in this file directly.
 
-### Deployment: blocked on where it runs
+### Deployment: Fly.io, not deployed yet
 
-Nothing is deployed. The plan was an exe.dev VM at `bbs.forgeut.dev`, and
-`deploy/deploy.sh`, `deploy/forge-bbs.service` and `deploy/RUNBOOK.md` were
-written for a plain Linux VM reached over SSH. Then it turned out that
-exe.dev only accepts HTTPS from the internet: its VMs have no public IP and
-no raw TCP, so members cannot `ssh` to a BBS hosted there directly.
+Decided: forge-bbs runs on Fly.io. Members SSH straight to it (Fly passes
+port 22 through as raw TCP) and it asks forge-proxy, over HTTPS at
+`https://auth.forgeut.dev`, who each key belongs to. `Dockerfile`, `fly.toml`
+and [deploy/FLY.md](deploy/FLY.md) are written. Nothing is deployed.
 
-Options on the table, none chosen:
+What has been checked: the image builds for linux/amd64 and the container
+was run locally in dev mode (it starts, takes an SSH session, writes to its
+volume and shuts down cleanly on SIGTERM). `fly.toml` has **not** been
+through `fly config validate` or a deploy, because nobody was logged in to
+Fly on the machine where it was written.
 
-1. **A VM with a public IP** (any VPS). The deploy script and systemd unit
-   work as they are. Simplest. forge-proxy is thought to run on a
-   DigitalOcean droplet named `forge-auth-proxy`; confirm that, and whether
-   the BBS could sit on it or beside it.
-2. **Fly.io.** Raw TCP services are supported, so external port 22 can map
-   to 23234. Needs a `Dockerfile` and `fly.toml` (not written), a dedicated
-   IPv4, a volume for the data directory, auto-stop off and exactly one
-   machine (chat and presence live in memory). Bans need the client's real
-   address, so the service would use Fly's PROXY protocol handler with
-   `FORGE_BBS_PROXY_PROTOCOL=1`; that pairing is unverified. There are
-   forum reports of TCP resets on Fly.
-3. **exe.dev plus a small public forwarder** that passes TCP to the VM over
-   the tailnet. Same PROXY protocol concern as Fly.
+Still to do, in order: release forge-proxy and set `SSH_SERVICE_TOKENS`
+(the auth host answered 404 for the API on 2026-12-17), then the steps in
+deploy/FLY.md, then the `bbs` DNS records in Cloudflare.
 
-Wherever it lands:
-
-- The BBS must reach forge-proxy's auth host privately (the env example
-  assumes the tailnet: `FORGE_BBS_PROXY_URL=http://forge-proxy:8080`,
-  `FORGE_BBS_PROXY_HOST=auth.forgeut.dev`). Confirm those against the real
-  proxy.
-- The data directory holds the SSH host key. Losing it makes every member's
-  SSH client warn that the host changed.
-- Members should be able to type `ssh bbs.forgeut.dev` with no port, so
-  port 22 on that name has to reach the BBS. On a VPS that means moving the
-  machine's own sshd to another port or address, or listening on 22 only on
-  a second IP.
+The older plain-VM files (`deploy/deploy.sh`, `deploy/forge-bbs.service`,
+`deploy/RUNBOOK.md`) still work for a VM with a public IP and are kept as
+the fallback. exe.dev cannot host it: its VMs take HTTPS only.
 
 Agreed way of working for the deploy: run both test suites first, and ask
 before each step that changes a server.
@@ -137,9 +119,8 @@ before each step that changes a server.
 
 ### Still open
 
-- Where the BBS is hosted (above).
-- Releasing the forge-proxy change (above), and `git init` plus a GitHub
-  repo for forge-bbs.
+- Releasing the forge-proxy change (above), and a GitHub repo for
+  forge-bbs.
 - Should forge-proxy's own SSH ports get the same timeout and bans?
 - Should forge-bbs and forge-forum share threads?
 - Bans are in memory and per address. Good enough, or should they persist?
@@ -182,8 +163,9 @@ Palette, as in `internal/tui/styles.go`: backgrounds `#0B0E13`, `#11151C`,
 
 ## What is in this version
 
-- **Threads.** Boards down the left, a board's threads in the middle, a
-  preview on the right. Start a thread (discussion, question or show), reply,
+- **Threads.** Your boards down the left, a board's threads in the middle, a
+  preview on the right. A new member starts in `general` only; `b` lists
+  every board with a checkbox to join or leave it. Start a thread (discussion, question or show), reply,
   mark a reply helpful, accept an answer on your own thread. Unread threads
   are marked, per person.
 - **Chat.** A lobby plus one room per board you have joined. Nobody creates
@@ -193,7 +175,7 @@ Palette, as in `internal/tui/styles.go`: backgrounds `#0B0E13`, `#11151C`,
   says what they can help with, what they are learning, and whether they are
   open to mentoring, pairing or giving a talk.
 
-Not here yet: knowledge, events, cohorts, the boards directory, direct
+Not here yet: knowledge, events, cohorts, proposing a board, direct
 messages, search, and the non-interactive commands (`ssh … digest`).
 
 ## Run it locally
@@ -280,8 +262,10 @@ to" switches are owned by the member and edited in the app.
 
 ## Deploy
 
-See [deploy/RUNBOOK.md](deploy/RUNBOOK.md). It needs a forge-proxy release
-with the SSH service API (`SSH_SERVICE_TOKENS`).
+See [deploy/FLY.md](deploy/FLY.md) for Fly.io, which is where it is meant
+to run. [deploy/RUNBOOK.md](deploy/RUNBOOK.md) covers a plain VM instead.
+Either way it needs a forge-proxy release with the SSH service API
+(`SSH_SERVICE_TOKENS`).
 
 ## Configuration
 
@@ -308,7 +292,7 @@ internal/store      SQLite schema and queries
 internal/guard      failed-attempt counting and address bans
 internal/hub        live events and who is online
 internal/tui        the Bubble Tea program: sign-in link, threads, chat, people
-deploy              systemd unit, env example, deploy script, runbook
+deploy              Fly.io guide; systemd unit, env example, script and runbook for a VM
 ```
 
 Boards are seeded on first start from the list at the top of
