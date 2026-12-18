@@ -65,12 +65,25 @@ ssh bbs.forgeut.dev                        # a new key gets the sign-in link
 
 ## Upgrades
 
+Merging a pull request into `main` deploys it. The workflow in
+`.github/workflows/deploy.yml` runs the tests and then `flyctl deploy`; it
+also runs the tests, without deploying, on every pull request. A failing
+test stops the deploy.
+
+It needs one repository secret, set once:
+
 ```sh
-fly deploy
+fly tokens create deploy -a forge-bbs -x 8760h | gh secret set FLY_API_TOKEN -R forgeutah/forge-bbs
 ```
 
-The machine is replaced in place, so open sessions are closed and members
-reconnect. The volume, and the host key on it, stay.
+That token can deploy this app and nothing else, and expires after a year
+(`-x`). When it does, deploys fail with an authentication error: run the
+same line again.
+
+To deploy by hand from a checkout instead: `fly deploy`.
+
+Either way the machine is replaced in place, so open sessions are closed
+and members reconnect. The volume, and the host key on it, stay.
 
 ## Everyday operations
 
