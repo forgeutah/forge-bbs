@@ -176,8 +176,15 @@ Palette, as in `internal/tui/styles.go`: backgrounds `#0B0E13`, `#11151C`,
   every board with a checkbox to join or leave it. Start a post (discussion, question or show), reply (`r` answers the selected reply, `R` the original post),
   mark a reply helpful, accept an answer on your own post. Unread posts
   are marked, per person.
+- **Deep replies fold.** Four levels of replies are shown under a post.
+  Anything deeper is a "N more replies" line under the fourth; `enter` on
+  that reply steps into it as a sub-thread, where the count starts again,
+  and `h` steps back out. Replying at the fold, or opening a notification
+  for a deep reply, steps in for you. The depth is `foldDepth` in
+  `internal/tui/threads.go`.
 - **Your feed and notifications.** At the top of the left column. The feed
-  is every post on the boards you have joined, newest activity first.
+  is every post on the boards you have joined. Lists are in order of when
+  each post was started, newest first; a reply does not move a post.
   Notifications are replies to your posts and replies, and `@handle`
   mentions, from the last 30 days: one row a post, grouped by board.
   Nothing is stored for them; they are read from the posts, and "new" is

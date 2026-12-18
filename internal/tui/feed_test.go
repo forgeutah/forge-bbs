@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -56,11 +58,16 @@ func TestYourFeedIsEveryThreadOnYourBoardsNewestFirst(t *testing.T) {
 		t.Fatalf("sam's feed = %q", got)
 	}
 
-	// A reply moves its thread to the top, live.
-	press(tom, "b", "g", "enter", "l", "j", "l", "r", "bump", "ctrl+s") // T-general
+	// A reply does not move its post: the order is by when each was started.
+	if _, err := w.st.Reply(context.Background(), sam.threads.list[1].ID, 0, tom.me.ID, "bump"); err != nil {
+		t.Fatal(err)
+	}
 	tell(tom, mia, sam)
-	if got := titles(sam); !strings.HasPrefix(got, "T-general") && sam.threads.list[0].LastPostID < sam.threads.list[1].LastPostID {
-		t.Fatalf("the replied-to thread did not move up: %q", got)
+	if got := titles(sam); got != "S-general | T-general" {
+		t.Fatalf("a reply reordered the feed: %q", got)
+	}
+	if th := sam.threads.list[1]; th.Replies != 1 || !th.Unread {
+		t.Fatalf("the reply did not reach the feed: %+v", th)
 	}
 
 	// Threads open from the feed, and n explains itself.
@@ -176,4 +183,123 @@ func TestNotificationsAreGroupedByBoard(t *testing.T) {
 		press(sam, "h", "k")
 	}
 	mustContain(t, sam, "Nothing for you yet.")
+}
+
+// chain replies to parent n times, each reply answering the one before, and
+// returns the ids from the first to the deepest.
+func chain(t *testing.T, w *world, thread, parent int64, authors ...*App) []int64 {
+	t.Helper()
+	var ids []int64
+	for i, a := range authors {
+		id, err := w.st.Reply(context.Background(), thread, parent, a.me.ID, fmt.Sprintf("level %d", i+1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids, parent = append(ids, id), id
+	}
+	return ids
+}
+
+func TestDeepRepliesFoldIntoASubThread(t *testing.T) {
+	w := newWorld(t)
+	tom := w.join(t, 1, "tomk")
+	mia := w.join(t, 2, "mia")
+	press(tom, "esc", "n", "Deep", "tab", "opening", "ctrl+s", "enter")
+	press(mia, "esc")
+	th := tom.threads.open.ID
+	// Seven replies, each to the one before, and a second reply to the fifth.
+	ids := chain(t, w, th, 0, mia, tom, mia, tom, mia, tom, mia)
+	chain(t, w, th, ids[4], tom)
+	tom.reloadPosts()
+
+	// Four levels are shown; the rest is a line under the fourth.
+	if got := len(tom.threads.posts); got != 5 {
+		t.Fatalf("%d posts on screen, want the opening post and 4 replies", got)
+	}
+	mustContain(t, tom, "level 4", "▸ 4 more replies · enter to open")
+	if s := screen(tom); strings.Contains(s, "level 5") {
+		t.Fatalf("a fifth level is on screen:\n%s", s)
+	}
+	dump(t, "22-folded", tom)
+
+	// enter does nothing on a reply with nothing folded, and steps in on
+	// the one that has.
+	press(tom, "j", "enter")
+	if len(tom.threads.roots) != 0 {
+		t.Fatal("enter stepped into a reply with nothing folded under it")
+	}
+	press(tom, "G")
+	mustContain(t, tom, "enter open 4 more replies")
+	press(tom, "enter")
+	mustContain(t, tom, "↰ replies under @tomk's reply · h goes back up", "level 4", "level 5", "level 6", "level 7", "back up a level")
+	if s := screen(tom); strings.Contains(s, "opening") || strings.Contains(s, "more repl") {
+		t.Fatalf("the sub-thread shows more than the reply and what is under it:\n%s", s)
+	}
+	if p := tom.threads.post(); p == nil || p.ID != ids[4] {
+		t.Fatalf("the cursor should land on the first reply that was folded, got %+v", p)
+	}
+	dump(t, "23-sub-thread", tom)
+
+	// r on the reply at the top answers it, not the original post.
+	press(tom, "k", "r")
+	mustContain(t, tom, "reply to @tomk ›")
+	press(tom, "esc", "R")
+	mustContain(t, tom, "reply to original post (OP) ›")
+	press(tom, "esc")
+
+	// A reply that lands in the sub-thread shows up live, and stays there.
+	chain(t, w, th, ids[6], mia, mia)
+	tom.Update(hub.Event{Kind: hub.Thread, BoardID: tom.threads.open.BoardID, ThreadID: th})
+	mustContain(t, tom, "▸ 1 more reply · enter to open")
+
+	// h goes back up one level at a time, onto the reply it came from.
+	press(tom, "h")
+	if tom.threads.open == nil || len(tom.threads.roots) != 0 {
+		t.Fatal("h should back out of the sub-thread, not the post")
+	}
+	if p := tom.threads.post(); p == nil || p.ID != ids[3] {
+		t.Fatalf("back on the wrong reply: %+v", p)
+	}
+	mustContain(t, tom, "opening", "▸ 6 more replies")
+	press(tom, "h")
+	if tom.threads.open != nil {
+		t.Fatal("h at the top level should close the post")
+	}
+}
+
+func TestReplyingAtTheFoldStepsIntoTheSubThread(t *testing.T) {
+	w := newWorld(t)
+	tom := w.join(t, 1, "tomk")
+	mia := w.join(t, 2, "mia")
+	press(tom, "esc", "n", "Deep", "tab", "opening", "ctrl+s", "enter")
+	press(mia, "esc")
+	th := tom.threads.open.ID
+	ids := chain(t, w, th, 0, mia, tom, mia, mia)
+	tom.reloadPosts()
+	press(tom, "G", "r", "level 5 from tom", "ctrl+s")
+	// The new reply would be folded away: the screen follows it instead.
+	if len(tom.threads.roots) != 1 || tom.threads.roots[0] != ids[3] {
+		t.Fatalf("roots = %v, want the reply answered", tom.threads.roots)
+	}
+	if p := tom.threads.post(); p == nil || p.Body != "level 5 from tom" {
+		t.Fatalf("cursor is not on the new reply: %+v", p)
+	}
+	mustContain(t, tom, "reply posted", "level 5 from tom", "↰ replies under @mia's reply")
+
+	// A notification for a reply deep in a chain opens on that reply.
+	deep := chain(t, w, th, tom.threads.post().ID, mia, mia, mia, mia, mia)
+	if _, err := w.st.Reply(context.Background(), th, deep[4], mia.me.ID, "hey @tomk look"); err != nil {
+		t.Fatal(err)
+	}
+	press(tom, "q", "q", "h", "k", "k", "k")
+	tom.Update(hub.Event{Kind: hub.Thread, BoardID: mia.threads.board().ID, ThreadID: th})
+	for tom.threads.mode != viewNotes {
+		press(tom, "j")
+	}
+	press(tom, "l", "l")
+	p := tom.threads.post()
+	if p == nil || len(tom.threads.roots) == 0 {
+		t.Fatalf("notification did not step into the chain: roots=%v post=%+v", tom.threads.roots, p)
+	}
+	mustContain(t, tom, "↰ replies under")
 }

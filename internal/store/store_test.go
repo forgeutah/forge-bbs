@@ -411,3 +411,45 @@ func TestFeedAndNotices(t *testing.T) {
 		t.Fatalf("%d notices survive past the window", len(notes))
 	}
 }
+
+func TestThreadsStayInTheOrderTheyWereStarted(t *testing.T) {
+	st, err := Open(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	ctx := context.Background()
+	clock := time.Unix(1_800_000_000, 0)
+	st.now = func() time.Time { return clock }
+	m, err := st.UpsertMember(ctx, Identity{ForgeUserID: 1, Email: "a@example.com", Name: "Ann"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	boards, _ := st.Boards(ctx, m.ID)
+	var general *Board
+	for _, b := range boards {
+		if b.Slug == "general" {
+			general = b
+		}
+	}
+	older, _ := st.CreateThread(ctx, general.ID, m.ID, "older", KindDiscussion, "x")
+	clock = clock.Add(time.Hour)
+	newer, _ := st.CreateThread(ctx, general.ID, m.ID, "newer", KindDiscussion, "x")
+	clock = clock.Add(time.Hour)
+	if _, err := st.Reply(ctx, older, 0, m.ID, "a late reply"); err != nil {
+		t.Fatal(err)
+	}
+	list, err := st.Threads(ctx, m.ID, general.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feed, err := st.Feed(ctx, m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, got := range map[string][]*Thread{"board": list, "feed": feed} {
+		if len(got) != 2 || got[0].ID != newer || got[1].ID != older {
+			t.Fatalf("%s: a reply moved the older thread up", name)
+		}
+	}
+}
