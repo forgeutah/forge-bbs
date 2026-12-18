@@ -22,7 +22,7 @@ const (
 	tabPeople
 )
 
-var tabNames = []string{"threads", "chat", "people"}
+var tabNames = []string{"posts", "chat", "people"}
 
 // App is one session's state.
 type App struct {
@@ -174,9 +174,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case a.profile != nil:
 			return a, a.profile.passthrough(msg)
 		case a.compose != nil:
-			return a, a.compose.passthrough(msg)
+			return a, a.compose.passthrough(a, msg)
 		case a.tab == tabChat && a.chat.typing:
-			return a, a.chat.passthrough(msg)
+			return a, a.chat.passthrough(a, msg)
 		case a.tab == tabPeople && a.people.filtering:
 			return a, a.people.passthrough(msg)
 		}
@@ -311,26 +311,26 @@ func (a *App) statusBar(hints []hint, where string) string {
 
 func (a *App) helpView() (string, []hint, string) {
 	rows := [][2]string{
-		{"1 2 3", "switch between threads, chat and people"},
+		{"1 2 3", "switch between posts, chat and people"},
 		{"j / k", "move down and up (arrow keys work too)"},
-		{"enter", "open the selected board, thread or person"},
+		{"enter", "open the selected board, post or person"},
 		{"q or esc", "go back; q on a top-level screen quits"},
 		{"", ""},
-		{"threads", ""},
+		{"posts", ""},
 		{"b", "list every board; space there joins or leaves one"},
-		{"your feed", "top of the left column: every thread on your boards, newest first"},
+		{"your feed", "top of the left column: every post on your boards, newest first"},
 		{"notifications", "under it: replies to what you wrote, and @mentions, by board"},
-		{"n", "start a thread on this board"},
-		{"r", "reply to the selected post; R replies to the thread"},
+		{"n", "start a post on this board"},
+		{"r", "reply to the selected reply; R replies to the original post (OP)"},
 		{"+", "mark the selected reply helpful"},
-		{"h / l", "left and right: back out of a thread or list, into one"},
-		{"m", "mark every thread on this board read; M does every board"},
-		{"a", "accept the selected reply as the answer (your threads)"},
+		{"h / l", "left and right: back out of a post or list, into one"},
+		{"m", "mark every post on this board read; M does every board"},
+		{"a", "accept the selected reply as the answer (your posts)"},
 		{"", ""},
 		{"chat", ""},
 		{"enter", "send; esc leaves the input so the keys below work"},
 		{"j / k", "switch rooms"},
-		{"v then t", "select messages and turn them into a thread"},
+		{"v then t", "select messages and turn them into a post"},
 		{"", ""},
 		{"people", ""},
 		{"/", "filter by handle, name, or skill"},

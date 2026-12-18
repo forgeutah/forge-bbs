@@ -117,7 +117,7 @@ func (t *threadsView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	case "n":
 		if t.mode != viewBoard {
-			a.say("a thread starts on a board: pick one on the left, then n")
+			a.say("a post starts on a board: pick one on the left, then n")
 			return nil
 		}
 		if b := t.board(); b != nil {
@@ -338,14 +338,14 @@ func (t *threadsView) viewDir(a *App) (string, []hint, string) {
 			for _, l := range wrap(b.About, pw-2) {
 				pl = append(pl, " "+sText.Render(l))
 			}
-			pl = append(pl, "", " "+sLabel.Render("THREADS"))
+			pl = append(pl, "", " "+sLabel.Render("POSTS"))
 			switch {
 			case b.LastPostAt.IsZero():
 				pl = append(pl, " "+sDim.Render("none yet"))
 			case b.Unread > 0:
-				pl = append(pl, " "+sFlame.Render(fmt.Sprintf("%d new", b.Unread))+sDim.Render(" · last post "+ago(b.LastPostAt, now)))
+				pl = append(pl, " "+sFlame.Render(fmt.Sprintf("%d new", b.Unread))+sDim.Render(" · last activity "+ago(b.LastPostAt, now)))
 			default:
-				pl = append(pl, " "+sDim.Render("last post "+ago(b.LastPostAt, now)))
+				pl = append(pl, " "+sDim.Render("last activity "+ago(b.LastPostAt, now)))
 			}
 			pl = append(pl, "", " "+sLabel.Render("ROOM"))
 			room := b.Slug + " chat opens on the chat tab when you join."
@@ -356,7 +356,7 @@ func (t *threadsView) viewDir(a *App) (string, []hint, string) {
 				pl = append(pl, " "+sDim.Render(l))
 			}
 			pl = append(pl, "")
-			for _, l := range wrap("Joined boards sit down the left of the threads screen. You can read and post on any board without joining.", pw-2) {
+			for _, l := range wrap("Joined boards sit down the left of the posts screen. You can read and post on any board without joining.", pw-2) {
 				pl = append(pl, " "+sDim.Render(l))
 			}
 			cols = append(cols, column(pl, pw, h))
@@ -495,12 +495,12 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 	// Thread list.
 	var ll []string
 	title := ""
-	empty := []string{"No threads here yet.", "Press n to start the first one."}
+	empty := []string{"No posts here yet.", "Press n to start the first one."}
 	switch t.mode {
 	case viewFeed:
 		title = "your feed"
-		ll = append(ll, between(" "+sStrong.Render("your feed"), sDim.Render(plural(len(t.list), "thread", "threads")+" "), lw),
-			" "+sDim.Render(fit("Threads on your boards, newest first.", lw-2)),
+		ll = append(ll, between(" "+sStrong.Render("your feed"), sDim.Render(plural(len(t.list), "post", "posts")+" "), lw),
+			" "+sDim.Render(fit("Posts on your boards, newest first.", lw-2)),
 			sLine.Render(strings.Repeat("─", lw)))
 		empty = []string{"Nothing on your boards yet.", "Press b to see every board and join more."}
 	case viewNotes:
@@ -647,7 +647,7 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 			foot := sStrong.Render("enter") + sDim.Render(" to open")
 			switch more := len(posts) - shown; {
 			case more > 0:
-				foot = sDim.Render("↓ "+plural(more, "more post", "more posts")+" · ") + foot
+				foot = sDim.Render("↓ "+plural(more, "more reply", "more replies")+" · ") + foot
 			case len(pl) > h-1:
 				// One long post ran past the bottom.
 				foot = sDim.Render("↓ more · ") + foot
@@ -657,7 +657,7 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 		cols = append(cols, column(pl, pw, h))
 	}
 
-	hints := []hint{{"j/k", "move"}, {"enter", "open"}, {"n", "new thread"}, {"b", "all boards"}, {"m", "mark read"}}
+	hints := []hint{{"j/k", "move"}, {"enter", "open"}, {"n", "new post"}, {"b", "all boards"}, {"m", "mark read"}}
 	if t.focus == focusBoards {
 		hints = append(hints, hint{"space", "join/leave"})
 	} else {
@@ -701,7 +701,7 @@ func threadTree(posts []*store.Post) ([]*store.Post, []int) {
 }
 
 // maxIndent is the most a nested reply is pushed right, in columns. Deeper
-// replies line up there; each still names who it answers.
+// replies line up there.
 const maxIndent = 16
 
 // layout renders the open thread into lines and records where each post
@@ -734,15 +734,6 @@ func (t *threadsView) layout(a *App, w int) (lines []string, starts []int) {
 			d = t.depth[i]
 		}
 		indent := strings.Repeat(" ", clamp(2*d, 0, min(maxIndent, max(inner-30, 0))))
-		// A reply to a reply says whose it answers, since indentation alone
-		// stops telling you once a chain is long or interleaved.
-		if d > 1 {
-			for _, parent := range t.posts {
-				if parent.ID == p.ParentID {
-					head = sDim.Render("↳ @"+parent.AuthorHandle+"  ") + head
-				}
-			}
-		}
 		lines = append(lines, mark+indent+head)
 		for _, l := range renderBody(p.Body, inner-len(indent)) {
 			lines = append(lines, mark+indent+l)
@@ -760,7 +751,7 @@ func (t *threadsView) layout(a *App, w int) (lines []string, starts []int) {
 func (t *threadsView) dims(a *App) (mainW, railW, viewH int) {
 	railW = 0
 	if a.w >= 96 {
-		railW = 28
+		railW = 32
 	}
 	mainW = a.w
 	if railW > 0 {
@@ -829,10 +820,10 @@ func (t *threadsView) viewOpen(a *App) (string, []hint, string) {
 	cols := [][]string{column(ml, mainW, h)}
 	if railW > 0 {
 		rl := []string{" " + sLabel.Render("ACTIONS")}
-		for _, k := range [][2]string{{"r", "reply to this post"}, {"R", "reply to the thread"}, {"+", "mark helpful"}, {"a", "accept as answer"}, {"h", "back to board"}} {
+		for _, k := range [][2]string{{"r", "reply to selected"}, {"R", "reply to original post (OP)"}, {"+", "mark helpful"}, {"a", "accept as answer"}, {"h", "back to board"}} {
 			rl = append(rl, " "+sStrong.Render(k[0])+"  "+sText.Render(k[1]))
 		}
-		rl = append(rl, "", " "+sLabel.Render("IN THIS THREAD"))
+		rl = append(rl, "", " "+sLabel.Render("IN THIS POST"))
 		seen := map[string]bool{}
 		for _, p := range t.posts {
 			if !seen[p.AuthorHandle] {
@@ -846,6 +837,6 @@ func (t *threadsView) viewOpen(a *App) (string, []hint, string) {
 		}
 		cols = append(cols, column(rl, railW, h))
 	}
-	hints := []hint{{"j/k", "next reply"}, {"r", "reply to this"}, {"R", "reply to thread"}, {"+", "helpful"}, {"a", "accept answer"}, {"h", "back"}}
+	hints := []hint{{"j/k", "next reply"}, {"r", "reply to this"}, {"R", "reply to OP"}, {"+", "helpful"}, {"a", "accept answer"}, {"h", "back"}}
 	return joinCols(h, cols...), hints, th.BoardSlug + " › " + th.Title
 }

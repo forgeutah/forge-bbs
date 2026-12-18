@@ -7,6 +7,7 @@ import (
 	"charm.land/bubbles/v2/textarea"
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/forgeutah/forge-bbs/internal/hub"
 	"github.com/forgeutah/forge-bbs/internal/store"
@@ -24,6 +25,8 @@ type composer struct {
 	kind      int
 	body      textarea.Model
 	onBody    bool
+	// at completes @handles in the body.
+	at mention
 }
 
 func newBody(a *App, value string) textarea.Model {
@@ -46,7 +49,7 @@ func newThreadComposer(a *App, b *store.Board, title, body string) *composer {
 	ti.SetWidth(clamp(a.w-6, 20, 100))
 	ti.SetValue(title)
 	forgeInput(&ti)
-	return &composer{boardID: b.ID, boardSlug: b.Slug, title: ti, body: newBody(a, body)}
+	return &composer{boardID: b.ID, boardSlug: b.Slug, title: ti, body: newBody(a, body), at: mention{near: threadHandles(a, nil)}}
 }
 
 // replyRows is the height of the inline reply box's text area.
@@ -57,7 +60,7 @@ func newReplyComposer(a *App, th *store.Thread, to *store.Post) *composer {
 	ta.Placeholder = "Your reply. Markdown is fine."
 	ta.SetWidth(max(a.w-6, 20))
 	ta.SetHeight(replyRows)
-	return &composer{reply: true, thread: th, to: to, boardID: th.BoardID, boardSlug: th.BoardSlug, body: ta, onBody: true}
+	return &composer{reply: true, thread: th, to: to, boardID: th.BoardID, boardSlug: th.BoardSlug, body: ta, onBody: true, at: mention{near: threadHandles(a, to)}}
 }
 
 // rows is how much of the thread view the inline reply box takes.
@@ -72,10 +75,24 @@ func (c *composer) focus() tea.Cmd {
 	return c.title.Focus()
 }
 
-func (c *composer) passthrough(msg tea.Msg) tea.Cmd {
+// threadHandles are the people to offer first for an @: whoever is being
+// answered, then everyone in the open thread.
+func threadHandles(a *App, to *store.Post) []string {
+	var out []string
+	if to != nil {
+		out = append(out, to.AuthorHandle)
+	}
+	for _, p := range a.threads.posts {
+		out = append(out, p.AuthorHandle)
+	}
+	return out
+}
+
+func (c *composer) passthrough(a *App, msg tea.Msg) tea.Cmd {
 	var cmd tea.Cmd
 	if c.onBody {
 		c.body, cmd = c.body.Update(msg)
+		c.at.trackArea(a, &c.body)
 	} else {
 		c.title, cmd = c.title.Update(msg)
 	}
@@ -83,6 +100,16 @@ func (c *composer) passthrough(msg tea.Msg) tea.Cmd {
 }
 
 func (c *composer) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
+	if c.onBody {
+		// While the list of @matches is open it takes tab, enter, the
+		// arrows and esc, so esc closes the list and keeps the draft.
+		if pick, used := c.at.key(msg.String()); used {
+			if pick != nil {
+				c.at.pickArea(a, &c.body, pick)
+			}
+			return nil
+		}
+	}
 	switch msg.String() {
 	case "esc":
 		a.closeCompose()
@@ -114,9 +141,10 @@ func (c *composer) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 			return c.focus()
 		}
 		c.body.InsertString("\n")
+		c.at.trackArea(a, &c.body)
 		return nil
 	}
-	return c.passthrough(msg)
+	return c.passthrough(a, msg)
 }
 
 func (c *composer) submit(a *App) tea.Cmd {
@@ -139,7 +167,7 @@ func (c *composer) submit(a *App) tea.Cmd {
 		return nil
 	}
 	if strings.TrimSpace(c.title.Value()) == "" {
-		a.fail(fmt.Errorf("give the thread a title"))
+		a.fail(fmt.Errorf("give the post a title"))
 		return nil
 	}
 	id, err := a.st.CreateThread(a.ctx, c.boardID, a.me.ID, c.title.Value(), store.Kinds[c.kind], c.body.Value())
@@ -166,7 +194,7 @@ func (c *composer) submit(a *App) tea.Cmd {
 	}
 	a.threads.focus = focusList
 	a.reloadPreview()
-	a.say("thread posted in %s", c.boardSlug)
+	a.say("posted in %s", c.boardSlug)
 	return nil
 }
 
@@ -174,22 +202,28 @@ func (c *composer) replyLabel() string {
 	if c.to != nil {
 		return "reply to @" + c.to.AuthorHandle + " ›"
 	}
-	return "reply to the thread ›"
+	return "reply to original post (OP) ›"
 }
 
 func (c *composer) view(a *App) (string, []hint, string) {
 	if c.reply {
 		// The thread stays on screen; the reply box sits under it.
 		thread, _, where := a.threads.viewOpen(a)
-		lines := []string{thread, sLine.Render(strings.Repeat("─", a.w)), " " + sFlame.Render(c.replyLabel()) + sDim.Render(" markdown · ``` for code")}
+		label := " " + sFlame.Render(c.replyLabel())
+		note, hints := sDim.Render(" markdown · ``` for code · @ names someone"), []hint{{"ctrl+s", "send"}, {"esc", "discard"}}
+		if c.at.open() {
+			// The matches take the note's place, right above the text.
+			note, hints = "  "+c.at.bar(a.w-ansi.StringWidth(label)-3), c.at.hints()
+		}
+		lines := []string{thread, sLine.Render(strings.Repeat("─", a.w)), label + note}
 		for _, l := range strings.Split(c.body.View(), "\n") {
 			lines = append(lines, "  "+l)
 		}
-		return strings.Join(lines, "\n"), []hint{{"ctrl+s", "send"}, {"esc", "discard"}}, where
+		return strings.Join(lines, "\n"), hints, where
 	}
 	var lines []string
 	{
-		lines = append(lines, "", "  "+sDim.Render("new thread in ")+sStrong.Render(c.boardSlug), "")
+		lines = append(lines, "", "  "+sDim.Render("new post in ")+sStrong.Render(c.boardSlug), "")
 		label := sLabel.Render("TITLE")
 		if !c.onBody {
 			label = sFlame.Render("› TITLE")
@@ -209,6 +243,9 @@ func (c *composer) view(a *App) (string, []hint, string) {
 	if c.onBody {
 		label = sFlame.Render("› BODY")
 	}
+	if c.onBody && c.at.open() {
+		label += "   " + c.at.bar(a.w-14)
+	}
 	lines = append(lines, "  "+label)
 	for _, l := range strings.Split(c.body.View(), "\n") {
 		lines = append(lines, "  "+l)
@@ -217,7 +254,10 @@ func (c *composer) view(a *App) (string, []hint, string) {
 	if !c.reply {
 		hints = append([]hint{{"tab", "title/body"}, {"ctrl+t", "kind"}}, hints...)
 	}
-	where := "new thread"
+	if c.onBody && c.at.open() {
+		hints = c.at.hints()
+	}
+	where := "new post"
 	if c.reply {
 		where = "reply"
 	}

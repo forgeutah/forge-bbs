@@ -778,7 +778,7 @@ func (s *Store) Posts(ctx context.Context, viewerID, threadID int64) ([]*Post, e
 
 // ErrBadParent is returned by Reply when the post being answered is not in
 // the thread.
-var ErrBadParent = errors.New("that post is not in this thread")
+var ErrBadParent = errors.New("that reply belongs to another post")
 
 // Reply adds a post to a thread and returns its id. parentID is the reply
 // being answered, or zero to reply to the thread itself.
@@ -860,7 +860,7 @@ func (s *Store) ToggleHelpful(ctx context.Context, postID, memberID int64) error
 
 // ErrNotYours is returned when someone other than the thread's author (or an
 // admin) tries to accept an answer.
-var ErrNotYours = errors.New("only the person who started the thread can accept an answer")
+var ErrNotYours = errors.New("only the person who wrote the post can accept an answer")
 
 // SetAnswer accepts postID as the thread's answer, or clears it when the same
 // post is accepted twice.

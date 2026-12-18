@@ -289,7 +289,7 @@ func TestBoardsDirectoryListsEveryBoardWithCheckboxes(t *testing.T) {
 	if a.threads.dir || a.threads.board().Slug != "go" {
 		t.Fatalf("enter did not open the go board: dir=%v board=%s", a.threads.dir, a.threads.board().Slug)
 	}
-	mustContain(t, a, "YOUR BOARDS", "general", "go", "No threads here yet")
+	mustContain(t, a, "YOUR BOARDS", "general", "go", "No posts here yet")
 	if len(a.threads.side()) != 2 {
 		t.Fatalf("left column = %d boards, want general and go", len(a.threads.side()))
 	}
@@ -385,7 +385,7 @@ func TestThreadLifecycle(t *testing.T) {
 	// mia cannot accept answers on tom's thread.
 	mia.Update(hub.Event{Kind: hub.Thread, BoardID: tom.threads.board().ID, ThreadID: tom.threads.open.ID})
 	press(mia, "j", "a")
-	if !mia.isErr || !strings.Contains(mia.flash, "only the person who started") {
+	if !mia.isErr || !strings.Contains(mia.flash, "only the person who wrote") {
 		t.Fatalf("expected a refusal, got %q", mia.flash)
 	}
 }
@@ -417,16 +417,16 @@ func TestChatIsLiveAndTurnsIntoThreads(t *testing.T) {
 
 	// sam selects both messages and turns them into a thread on general.
 	press(sam, "esc", "v", "k")
-	mustContain(t, sam, "2 selected", "makes a thread in general")
+	mustContain(t, sam, "2 selected", "makes a post in general")
 	dump(t, "05-chat-select", sam)
 	press(sam, "t")
 	if sam.compose == nil {
 		t.Fatalf("composer did not open: %s", sam.flash)
 	}
-	mustContain(t, sam, "new thread in general", "@mhale: yes, from 1.21 on")
+	mustContain(t, sam, "new post in general", "@mhale: yes, from 1.21 on")
 	dump(t, "06-compose", sam)
 	press(sam, "ctrl+s")
-	mustContain(t, sam, "thread posted in general", "can pgbouncer do prepared statements")
+	mustContain(t, sam, "posted in general", "can pgbouncer do prepared statements")
 }
 
 func TestPeopleFilterAndProfile(t *testing.T) {
@@ -483,7 +483,7 @@ func TestReplyBoxSitsUnderTheThread(t *testing.T) {
 		t.Fatal("reply composer did not open")
 	}
 	// The thread is still on screen above the box, and the frame is intact.
-	mustContain(t, a, "general › Inline reply", "First post body.", "reply to the thread ›", "ctrl+s send")
+	mustContain(t, a, "general › Inline reply", "First post body.", "reply to original post (OP) ›", "ctrl+s send")
 	lines := strings.Split(screen(a), "\n")
 	if len(lines) != a.h {
 		t.Fatalf("%d lines, want %d", len(lines), a.h)
@@ -595,7 +595,7 @@ func TestRepliesNestAsDeepAsTheConversationGoes(t *testing.T) {
 		t.Fatalf("flat replies = %q", got)
 	}
 	press(mia, "j") // on a
-	mustContain(t, mia, "r  reply to this post", "R  reply to the thread")
+	mustContain(t, mia, "r  reply to selected", "R  reply to original post (OP)")
 	press(mia, "r")
 	mustContain(t, mia, "reply to @tomk ›")
 	press(mia, "a1", "ctrl+s")
@@ -626,11 +626,13 @@ func TestRepliesNestAsDeepAsTheConversationGoes(t *testing.T) {
 	if col(5) != col(1) {
 		t.Fatalf("a reply to the thread should line up with the other one: %d vs %d", col(5), col(1))
 	}
-	if head := ansi.Strip(lines[starts[3]]); !strings.Contains(head, "↳ @mia") {
-		t.Fatalf("a nested reply does not name who it answers: %q", head)
-	}
-	if head := ansi.Strip(lines[starts[1]]); strings.Contains(head, "↳") {
-		t.Fatalf("a reply to the thread should not point at anyone: %q", head)
+	// A reply's header is its author and the time, at any depth: the
+	// nesting already shows what it answers.
+	for i := 1; i <= 5; i++ {
+		head := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(ansi.Strip(lines[starts[i]])), "▌"))
+		if strings.Contains(head, "↳") || !strings.HasPrefix(head, "@"+tom.threads.posts[i].AuthorHandle+" · ") {
+			t.Fatalf("reply %d header = %q, want @handle and the time", i, head)
+		}
 	}
 
 	// A reply landing above the cursor does not move it off its post.
@@ -703,7 +705,7 @@ func TestPreviewShowsTheWholeThread(t *testing.T) {
 		press(a, "R", fmt.Sprintf("reply number %d", i), "ctrl+s")
 	}
 	press(a, "h")
-	mustContain(t, a, "the opening post", "more posts · enter to open")
+	mustContain(t, a, "the opening post", "more replies · enter to open")
 	if strings.Contains(screen(a), "reply number 29") {
 		t.Fatal("the last reply is shown though the thread does not fit: the preview should read from the top")
 	}
