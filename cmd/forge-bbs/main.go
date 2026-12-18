@@ -64,6 +64,10 @@ type config struct {
 	// address. Only for use behind a TCP forwarder that sends one.
 	ProxyProtocol bool
 
+	// Intro plays the login animation when a member connects. Members can
+	// turn it off for themselves; this turns it off for everyone.
+	Intro bool
+
 	// AutoColor lets Bubble Tea guess each client's color depth. Off by
 	// default: SSH does not forward COLORTERM, so the guess is 256 colors
 	// even on terminals that do full color, and the Forge palette's dark
@@ -87,6 +91,7 @@ func loadConfig() (config, error) {
 		ProxyHost:  os.Getenv("FORGE_BBS_PROXY_HOST"),
 		ProxyToken: os.Getenv("FORGE_BBS_PROXY_TOKEN"),
 		AutoColor:  os.Getenv("FORGE_BBS_COLORS") == "auto",
+		Intro:      os.Getenv("FORGE_BBS_INTRO") != "off",
 
 		LoginTimeout:  tui.DefaultLoginTimeout,
 		BanAfter:      3,
@@ -208,6 +213,9 @@ func newServer(cfg config, st *store.Store, h *hub.Hub) (*ssh.Server, error) {
 				<-sess.Context().Done()
 				unsubscribe()
 			}()
+			if cfg.Intro {
+				app.PlayIntro()
+			}
 			log.Info("session opened", "member", member.Handle, "forge_user_id", member.ForgeUserID)
 			return app, nil
 		}

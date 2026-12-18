@@ -244,3 +244,42 @@ func TestRetiredBoardsAreDroppedUnlessPostedOn(t *testing.T) {
 		t.Fatal("a retired board with a thread on it was dropped")
 	}
 }
+
+// A database made before a column existed gains it on the next start, and
+// keeps its rows.
+func TestOlderDatabaseGainsNewColumns(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "bbs.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := st.UpsertMember(ctx, Identity{ForgeUserID: 1, Email: "ann@example.com", Name: "Ann"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Put the table back the way the first release made it.
+	if _, err := st.db.Exec(`ALTER TABLE members DROP COLUMN intro_off`); err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+
+	st, err = Open(path)
+	if err != nil {
+		t.Fatalf("opening an older database: %v", err)
+	}
+	defer st.Close()
+	got, err := st.Member(ctx, m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Handle != m.Handle || got.IntroOff {
+		t.Fatalf("member after upgrade = %+v", got)
+	}
+	if err := st.SaveProfile(ctx, m.ID, Profile{Handle: got.Handle, IntroOff: true}); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ = st.Member(ctx, m.ID); !got.IntroOff {
+		t.Fatal("IntroOff was not saved")
+	}
+}

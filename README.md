@@ -132,10 +132,16 @@ before each step that changes a server.
 The screen designs are a Claude design canvas, "Forge SSH TUI screens":
 https://claude.ai/artifact/BuM7KStDb6LtRb1FiaA8Nk
 
-Ten screens: Main, Thread, Chat, Onboard, Shell, Boards, Cohort, Knowledge,
-Events, People. Threads, Chat, People and Onboard are built. The rest are
-the backlog, with the items under "Not here yet" below. Names and posts in
-the designs are invented.
+Eleven screens: Main, Thread, Chat, Onboard, Shell, Boards, Cohort,
+Knowledge, Events, People, and the login intro animation. Threads, Chat,
+People, Onboard, the boards list and the login intro are built. The rest are the backlog, with the items under
+"Not here yet" below. Names and posts in the designs are invented.
+
+The login intro (2.4 seconds, the Forge mark lighting and the name heating
+in) is specified frame by frame in
+[design/login-intro.md](design/login-intro.md), with the art as characters.
+It is built in `internal/tui/intro.go`, and a test checks its last frame
+against the art in that file.
 
 Palette, as in `internal/tui/styles.go`: backgrounds `#0B0E13`, `#11151C`,
 `#181D26`; lines `#232936`, `#2E3645`; text `#C8CFDB`, dim `#97A1B3`; flame
@@ -281,6 +287,7 @@ Either way it needs a forge-proxy release with the SSH service API
 | `FORGE_BBS_BAN_FOR` | `15m` | How long a ban lasts, and the window the failures must fall in. |
 | `FORGE_BBS_PROXY_PROTOCOL` | | `1` reads the client's address from a PROXY protocol header. Only behind a forwarder that sends one, and only if nothing else can reach the port: anyone who can connect directly could claim any address. |
 | `FORGE_BBS_COLORS` | | Full 24-bit color is sent to every client. Set to `auto` to let the server guess per client instead; over SSH that guess is usually 256 colors, which muddies the palette. |
+| `FORGE_BBS_INTRO` | | The login animation plays when a member connects, if their terminal is at least 79 by 17. Set to `off` to turn it off for everyone. Each member can turn it off for themselves in their profile. |
 | `FORGE_BBS_DEV` | | `1` turns authentication off and uses the SSH username as the identity. Refuses to start if the proxy settings are also set. |
 
 ## Layout

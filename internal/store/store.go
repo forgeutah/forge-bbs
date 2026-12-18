@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS members (
     open_pair     INTEGER NOT NULL DEFAULT 0,
     open_talk     INTEGER NOT NULL DEFAULT 0,
     onboarded     INTEGER NOT NULL DEFAULT 0,
+    intro_off     INTEGER NOT NULL DEFAULT 0,
     created_at    INTEGER NOT NULL,
     last_seen_at  INTEGER NOT NULL
 );
@@ -138,11 +139,38 @@ func Open(path string) (*Store, error) {
 		return nil, fmt.Errorf("store: schema: %w", err)
 	}
 	s := &Store{db: db, now: time.Now}
+	if err := s.migrate(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err := s.seed(); err != nil {
 		db.Close()
 		return nil, err
 	}
 	return s, nil
+}
+
+// addedColumns are columns that joined a table after its first release.
+// CREATE TABLE IF NOT EXISTS leaves an existing table as it is, so a
+// database made by an older version gets them here.
+var addedColumns = []struct{ table, column, def string }{
+	{"members", "intro_off", "INTEGER NOT NULL DEFAULT 0"},
+}
+
+func (s *Store) migrate() error {
+	for _, c := range addedColumns {
+		var n int
+		if err := s.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info(?) WHERE name = ?`, c.table, c.column).Scan(&n); err != nil {
+			return fmt.Errorf("store: inspect %s: %w", c.table, err)
+		}
+		if n > 0 {
+			continue
+		}
+		if _, err := s.db.Exec(`ALTER TABLE ` + c.table + ` ADD COLUMN ` + c.column + ` ` + c.def); err != nil {
+			return fmt.Errorf("store: add %s.%s: %w", c.table, c.column, err)
+		}
+	}
+	return nil
 }
 
 // Close closes the database.
@@ -201,8 +229,10 @@ type Member struct {
 	OpenPair    bool
 	OpenTalk    bool
 	Onboarded   bool
-	CreatedAt   time.Time
-	LastSeenAt  time.Time
+	// IntroOff is the member's choice to skip the login animation.
+	IntroOff   bool
+	CreatedAt  time.Time
+	LastSeenAt time.Time
 }
 
 // IsAdmin reports whether the member carries the forge-proxy admin role.
@@ -215,7 +245,7 @@ func (m *Member) IsAdmin() bool {
 	return false
 }
 
-const memberCols = `id, forge_user_id, email, name, handle, roles, helps, learning, open_mentor, open_pair, open_talk, onboarded, created_at, last_seen_at`
+const memberCols = `id, forge_user_id, email, name, handle, roles, helps, learning, open_mentor, open_pair, open_talk, onboarded, intro_off, created_at, last_seen_at`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -224,7 +254,7 @@ func scanMember(r scanner) (*Member, error) {
 	var roles string
 	var created, seen int64
 	if err := r.Scan(&m.ID, &m.ForgeUserID, &m.Email, &m.Name, &m.Handle, &roles, &m.Helps, &m.Learning,
-		&m.OpenMentor, &m.OpenPair, &m.OpenTalk, &m.Onboarded, &created, &seen); err != nil {
+		&m.OpenMentor, &m.OpenPair, &m.OpenTalk, &m.Onboarded, &m.IntroOff, &created, &seen); err != nil {
 		return nil, err
 	}
 	if roles != "" {
@@ -329,6 +359,8 @@ type Profile struct {
 	OpenMentor bool
 	OpenPair   bool
 	OpenTalk   bool
+	// IntroOff skips the login animation.
+	IntroOff bool
 }
 
 // ErrHandleTaken is returned when another member already has the handle.
@@ -350,8 +382,8 @@ func (s *Store) SaveProfile(ctx context.Context, memberID int64, p Profile) erro
 	if other > 0 {
 		return ErrHandleTaken
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE members SET handle = ?, helps = ?, learning = ?, open_mentor = ?, open_pair = ?, open_talk = ?, onboarded = 1 WHERE id = ?`,
-		p.Handle, normTags(p.Helps), normTags(p.Learning), p.OpenMentor, p.OpenPair, p.OpenTalk, memberID)
+	_, err := s.db.ExecContext(ctx, `UPDATE members SET handle = ?, helps = ?, learning = ?, open_mentor = ?, open_pair = ?, open_talk = ?, intro_off = ?, onboarded = 1 WHERE id = ?`,
+		p.Handle, normTags(p.Helps), normTags(p.Learning), p.OpenMentor, p.OpenPair, p.OpenTalk, p.IntroOff, memberID)
 	return err
 }
 

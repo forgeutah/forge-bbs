@@ -38,6 +38,9 @@ type App struct {
 	flash string
 	isErr bool
 
+	// intro, while set, is the login animation: it owns the screen and any
+	// key ends it.
+	intro   *intro
 	profile *profileForm
 	compose *composer
 
@@ -70,7 +73,12 @@ func New(ctx context.Context, st *store.Store, h *hub.Hub, me *store.Member, wid
 }
 
 // Init implements tea.Model.
-func (a *App) Init() tea.Cmd { return nil }
+func (a *App) Init() tea.Cmd {
+	if a.intro != nil {
+		return introTickCmd()
+	}
+	return nil
+}
 
 func (a *App) fail(err error) {
 	if err != nil {
@@ -91,14 +99,32 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		a.w, a.h = msg.Width, msg.Height
+		if !introFits(a.w, a.h) {
+			a.intro = nil
+		}
 		a.threads.keepVisible(a)
 		return a, nil
 	case hub.Event:
 		a.onEvent(msg)
 		return a, nil
+	case introTickMsg:
+		if a.intro == nil {
+			return a, nil
+		}
+		a.intro.frame++
+		if a.intro.done() {
+			a.intro = nil
+			return a, nil
+		}
+		return a, introTickCmd()
 	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
 			return a, tea.Quit
+		}
+		if a.intro != nil {
+			// Any key skips the intro, and is not passed on.
+			a.intro = nil
+			return a, nil
 		}
 		a.flash = ""
 		switch {
@@ -181,6 +207,16 @@ func (a *App) onEvent(e hub.Event) {
 
 // View implements tea.Model.
 func (a *App) View() tea.View {
+	if a.intro != nil {
+		lines := a.intro.view(a.w, a.h-1)
+		lines = append(lines, fitBar(sBar.Render(" ")+sBarKey.Render("any key")+sBar.Render(" skip"), a.w))
+		v := tea.NewView(strings.Join(lines, "\n"))
+		v.AltScreen = true
+		v.BackgroundColor = cInk1
+		v.ForegroundColor = cText
+		v.WindowTitle = "forge utah"
+		return v
+	}
 	var body string
 	var hints []hint
 	where := ""
