@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>{{.Title}} · forge bbs</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body data-rooms="{{.Rooms}}" data-room="{{.Room}}">
+<a class="skip" href="#main">Skip to content</a>
+<header class="bar">
+  <a class="brand" href="/">FORGE UTAH</a>
+  <nav class="tabs" aria-label="Sections">
+    <a href="/"{{if eq .Tab "posts"}} aria-current="page"{{end}}>posts</a>
+    <a href="/chat"{{if eq .Tab "chat"}} aria-current="page"{{end}}>chat<span class="count" id="chat-count" hidden></span></a>
+    <a href="/people"{{if eq .Tab "people"}} aria-current="page"{{end}}>people</a>
+  </nav>
+  <div class="who" id="who" data-live="presence profile">
+    <span class="online"><span class="on">●</span> {{.Online}} online</span>
+    <a href="/u/{{.Me.Handle}}">@{{.Me.Handle}}</a>
+  </div>
+</header>
+{{if .Flash}}<p class="flash {{.FlashKind}}" role="status">{{.Flash}}</p>{{end}}
+{{if and (not .Me.Onboarded) (ne .Title "welcome")}}<p class="flash note">You have not set up your profile yet. <a href="/welcome">Say what you can help with</a> so people can find you.</p>{{end}}
+<div class="frame{{if eq .Tab "posts"}} with-side{{end}}">
+{{if eq .Tab "posts"}}
+  <nav class="side" id="side" data-live="thread" aria-label="Your boards">
+    <a class="side-row{{if eq .Here "feed"}} here{{end}}" href="/"><span>your feed</span>{{if .FeedUnread}}<b class="n">{{.FeedUnread}}</b>{{end}}</a>
+    <a class="side-row{{if eq .Here "notes"}} here{{end}}" href="/notifications"><span>notifications</span>{{if .NoteUnread}}<b class="n">{{.NoteUnread}}</b>{{end}}</a>
+    <h2 class="label">Your boards</h2>
+    {{$here := .Here}}
+    {{range .Side}}
+    <a class="side-row{{if eq $here (printf "board:%s" .Slug)}} here{{end}}{{if not .Joined}} guest{{end}}" href="/b/{{.Slug}}"><span>{{.Slug}}</span>{{if .Unread}}<b class="n">{{.Unread}}</b>{{end}}</a>
+    {{end}}
+    <a class="side-row all{{if eq .Here "boards"}} here{{end}}" href="/boards"><span>all boards</span></a>
+  </nav>
+{{end}}
+  <main id="main">
+{{template "main" .}}
+  </main>
+</div>
+<footer class="foot">
+  {{if .SSHHost}}<span>The same boards in your terminal: <code>ssh {{.SSHHost}}</code></span>{{end}}
+  {{if .AuthURL}}<a href="{{.AuthURL}}">account and sign out</a>{{end}}
+  {{if .Dev}}<span class="dev">dev mode · /dev/as/&lt;name&gt; switches member</span>{{end}}
+</footer>
+</body>
+</html>

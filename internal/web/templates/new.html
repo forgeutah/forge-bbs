@@ -1,0 +1,23 @@
+{{define "main"}}{{with .Data}}
+<header class="head">
+  <p class="crumb"><a href="/b/{{.Board.Slug}}">{{.Board.Slug}}</a> ›</p>
+  <div class="head-line"><h1>new post</h1></div>
+  {{if .FromChat}}<p class="dim">Lifted from chat in {{.FromChat}}. Chat clears after 7 days; a post stays.</p>{{end}}
+</header>
+<form class="compose wide" method="post" action="/b/{{.Board.Slug}}/new">
+  {{if .Error}}<p class="problem" role="alert">{{.Error}}</p>{{end}}
+  <label class="label" for="title">Title</label>
+  <input id="title" name="title" maxlength="120" required value="{{.Title}}" placeholder="A title someone would search for" autocomplete="off">
+  <fieldset class="kinds">
+    <legend class="label">Kind</legend>
+    {{$kind := .Kind}}
+    {{range .Kinds}}<label><input type="radio" name="kind" value="{{.}}"{{if eq . $kind}} checked{{end}}> {{.}}</label>{{end}}
+  </fieldset>
+  <label class="label" for="body">Body</label>
+  <textarea id="body" name="body" rows="14" required data-mention placeholder="Plain text. ``` fences make code blocks. @ names someone.">{{.Body}}</textarea>
+  <div class="actions">
+    <button class="btn primary">post in {{.Board.Slug}}</button>
+    <a class="btn" href="/b/{{.Board.Slug}}">cancel</a>
+  </div>
+</form>
+{{end}}{{end}}

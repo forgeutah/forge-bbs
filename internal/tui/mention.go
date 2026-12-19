@@ -9,6 +9,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/forgeutah/forge-bbs/internal/forum"
 	"github.com/forgeutah/forge-bbs/internal/store"
 )
 
@@ -89,47 +90,7 @@ func (m *mention) track(a *App, line []rune, col int) {
 // people nearby first. Members arrive most recently seen first, and keep
 // that order otherwise.
 func (m *mention) rank(me int64) []*store.Member {
-	q := strings.ToLower(m.query)
-	near := make(map[string]bool, len(m.near))
-	for _, h := range m.near {
-		near[strings.ToLower(h)] = true
-	}
-	var tiers [4][]*store.Member
-	for _, mem := range m.members {
-		if mem.ID == me {
-			continue
-		}
-		h := strings.ToLower(mem.Handle)
-		tier := 0
-		switch {
-		case strings.HasPrefix(h, q):
-		case partStarts(h, q) || partStarts(strings.ToLower(mem.Name), q):
-			tier = 2
-		default:
-			continue
-		}
-		if !near[h] {
-			tier++
-		}
-		tiers[tier] = append(tiers[tier], mem)
-	}
-	var out []*store.Member
-	for _, t := range tiers {
-		out = append(out, t...)
-	}
-	return out
-}
-
-// partStarts reports whether a part of s after the first starts with q, so
-// that "berry" finds clint.berry and Clint Berry.
-func partStarts(s, q string) bool {
-	parts := strings.FieldsFunc(s, func(r rune) bool { return r == ' ' || r == '.' || r == '_' || r == '-' })
-	for i, p := range parts {
-		if i > 0 && strings.HasPrefix(p, q) {
-			return true
-		}
-	}
-	return false
+	return forum.RankMentions(m.members, m.near, m.query, me)
 }
 
 // key handles a key while the list is open. used reports whether the list

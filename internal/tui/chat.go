@@ -7,6 +7,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/forgeutah/forge-bbs/internal/forum"
 	"github.com/forgeutah/forge-bbs/internal/hub"
 	"github.com/forgeutah/forge-bbs/internal/store"
 )
@@ -19,7 +20,7 @@ type room struct {
 	boardID int64 // 0 for the lobby
 }
 
-const lobbyKey = "lobby"
+const lobbyKey = forum.LobbyRoom
 
 type chatView struct {
 	rooms  []room
@@ -60,7 +61,7 @@ func (c *chatView) buildRooms(boards []*store.Board) {
 	rooms := []room{{key: lobbyKey, label: "lobby"}}
 	for _, b := range boards {
 		if b.Joined {
-			rooms = append(rooms, room{key: "board:" + b.Slug, label: b.Slug, boardID: b.ID})
+			rooms = append(rooms, room{key: forum.BoardRoom(b.Slug), label: b.Slug, boardID: b.ID})
 		}
 	}
 	c.rooms, c.ri = rooms, 0
@@ -193,17 +194,9 @@ func (c *chatView) toThread(a *App) tea.Cmd {
 		a.fail(fmt.Errorf("no board to put this post on"))
 		return nil
 	}
-	var body strings.Builder
-	body.WriteString("From chat in " + r.label + ":\n\n")
-	for _, m := range c.msgs[c.selFrom : c.selTo+1] {
-		fmt.Fprintf(&body, "@%s: %s\n", m.AuthorHandle, m.Body)
-	}
-	title := c.msgs[c.selFrom].Body
-	if len(title) > 80 {
-		title = title[:80]
-	}
+	title, body := forum.ChatDraft(r.label, c.msgs[c.selFrom:c.selTo+1])
 	c.selecting = false
-	a.compose = newThreadComposer(a, board, title, body.String())
+	a.compose = newThreadComposer(a, board, title, body)
 	return a.compose.focus()
 }
 

@@ -1,0 +1,19 @@
+{{define "main"}}{{with .Data}}
+<header class="head">
+  <p class="crumb"><a href="/people">people</a> ›</p>
+  <div class="head-line">
+    <h1>@{{.M.Handle}}</h1>
+    {{if .Online}}<span class="on">● here now</span>{{end}}
+  </div>
+  <p class="dim">{{.M.Name}} · member since {{month .M.CreatedAt}}</p>
+  {{if .IsMe}}<div class="actions"><a class="btn primary" href="/profile">edit my profile</a></div>{{end}}
+</header>
+<dl class="facts">
+  <dt class="label">Can help with</dt><dd>{{dash .M.Helps}}</dd>
+  <dt class="label">Learning</dt><dd>{{dash .M.Learning}}</dd>
+  <dt class="label">Open to</dt><dd>{{dash (openTo .M)}}</dd>
+  <dt class="label">Boards</dt><dd>{{range $i, $b := .Stats.Boards}}{{if $i}}, {{end}}<a href="/b/{{$b}}">{{$b}}</a>{{else}}—{{end}}</dd>
+  <dt class="label">Here</dt>
+  <dd>{{plural .Stats.Threads "post" "posts"}} · {{plural (sub .Stats.Posts .Stats.Threads) "reply" "replies"}} · <span class="green">✓</span> {{plural .Stats.Helpful "helpful mark" "helpful marks"}}</dd>
+</dl>
+{{end}}{{end}}

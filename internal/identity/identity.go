@@ -117,6 +117,15 @@ func (c *Client) do(ctx context.Context, method, path string, query url.Values, 
 
 // Lookup returns the Forge member the key is linked to, or ErrUnknownKey.
 func (c *Client) Lookup(ctx context.Context, key gossh.PublicKey) (store.Identity, error) {
+	return c.LookupFingerprint(ctx, gossh.FingerprintSHA256(key))
+}
+
+// LookupFingerprint is Lookup for a key known only by its SHA256
+// fingerprint. Behind forge-proxy's bastion that is all there is: the
+// fingerprint comes from the bastion's certificate (see Fingerprint), which
+// is as trustworthy as a key the connection proved it holds only because
+// the proxy's CA signed it.
+func (c *Client) LookupFingerprint(ctx context.Context, fingerprint string) (store.Identity, error) {
 	var body struct {
 		UserID      int64    `json:"user_id"`
 		Email       string   `json:"email"`
@@ -125,7 +134,7 @@ func (c *Client) Lookup(ctx context.Context, key gossh.PublicKey) (store.Identit
 		SlackUserID string   `json:"slack_user_id"`
 		Roles       []string `json:"roles"`
 	}
-	status, err := c.do(ctx, http.MethodGet, "/internal/ssh/identity", url.Values{"fingerprint": {gossh.FingerprintSHA256(key)}}, nil, &body)
+	status, err := c.do(ctx, http.MethodGet, "/internal/ssh/identity", url.Values{"fingerprint": {fingerprint}}, nil, &body)
 	if err != nil {
 		return store.Identity{}, err
 	}

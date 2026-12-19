@@ -405,6 +405,12 @@ func (s *Store) Member(ctx context.Context, id int64) (*Member, error) {
 	return scanMember(s.db.QueryRowContext(ctx, `SELECT `+memberCols+` FROM members WHERE id = ?`, id))
 }
 
+// MemberByHandle returns the member with this handle, ignoring case.
+// It returns sql.ErrNoRows when nobody has it.
+func (s *Store) MemberByHandle(ctx context.Context, handle string) (*Member, error) {
+	return scanMember(s.db.QueryRowContext(ctx, `SELECT `+memberCols+` FROM members WHERE handle = ?`, strings.ToLower(strings.TrimSpace(handle))))
+}
+
 // Members lists members whose handle, name, helps or learning contain filter.
 func (s *Store) Members(ctx context.Context, filter string) ([]*Member, error) {
 	like := "%" + strings.ToLower(strings.TrimSpace(filter)) + "%"

@@ -1,0 +1,46 @@
+{{define "main"}}{{with .Data}}
+<header class="head">
+  <div class="head-line">
+    <h1>{{.Title}}</h1>
+    <span class="dim">{{.State}}{{if .Board}} · {{if .Board.Joined}}joined{{else}}not joined{{end}}{{end}}</span>
+  </div>
+  <p class="dim">{{.About}}</p>
+  <div class="actions">
+    {{if .Board}}
+    <a class="btn primary" href="/b/{{.Board.Slug}}/new">new post</a>
+    <form method="post" action="/b/{{.Board.Slug}}/join">
+      <input type="hidden" name="return" value="{{.Return}}">
+      <input type="hidden" name="joined" value="{{if .Board.Joined}}0{{else}}1{{end}}">
+      <button class="btn">{{if .Board.Joined}}leave{{else}}join{{end}}</button>
+    </form>
+    {{end}}
+    <form method="post" action="/read">
+      <input type="hidden" name="scope" value="{{.Scope}}">
+      <input type="hidden" name="board" value="{{.ScopeBoard}}">
+      <input type="hidden" name="return" value="{{.Return}}">
+      <button class="btn">mark read</button>
+    </form>
+  </div>
+</header>
+<div id="list" data-live="thread">
+{{if not .Rows}}
+  <p class="empty">{{index .Empty 0}}<br>
+  {{if eq .Kind "board"}}<a href="/b/{{.Board.Slug}}/new">{{index .Empty 1}}</a>{{else if eq .Kind "feed"}}<a href="/boards">{{index .Empty 1}}</a>{{else}}{{index .Empty 1}}{{end}}</p>
+{{else}}
+  <ul class="rows">
+  {{range .Rows}}
+    {{if .Group}}<li class="group"><span class="label">{{.Group}}</span>{{if .GroupNew}} <span class="flame">{{.GroupNew}} new</span>{{end}}</li>{{end}}
+    <li><a class="row{{if .Bold}} unread{{end}}" href="{{.Href}}">
+      <span class="mark {{.Mark}}" aria-hidden="true"></span>
+      <span class="title">{{.Title}}{{if .Bold}}<span class="sr"> (new)</span>{{end}}</span>
+      <time class="ago" datetime="{{stamp .At}}">{{ago .At}}</time>
+      <span class="meta">{{.Meta}}</span>
+    </a></li>
+  {{end}}
+  </ul>
+{{end}}
+</div>
+{{if ne .Kind "notes"}}
+<p class="legend"><span class="mark new"></span> new <span class="mark answered"></span> answered <span class="mark question"></span> open question <span class="mark show"></span> show</p>
+{{end}}
+{{end}}{{end}}

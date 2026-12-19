@@ -1,0 +1,37 @@
+{{define "main"}}{{with .Data}}
+<header class="head">
+  <div class="head-line">
+    <h1>people</h1>
+    <span class="dim">{{len .List}}</span>
+  </div>
+  <form method="get" action="/people" class="filter" role="search">
+    <label class="sr" for="q">Filter people</label>
+    <input id="q" name="q" value="{{.Query}}" maxlength="40" placeholder="a skill, a name, a handle" autocomplete="off">
+    <button class="btn">filter</button>
+    {{if .Query}}<a class="btn" href="/people">clear</a>{{end}}
+  </form>
+  {{if .Learning}}
+  <p>You are learning <strong>{{range $i, $t := .Learning}}{{if $i}}, {{end}}{{$t}}{{end}}</strong>.
+  {{if .Helpers}}{{plural .Helpers "person here can" "people here can"}} help with it<span class="dim">, {{.Mentors}} open to mentoring.</span>{{else}}<span class="dim">Nobody here lists that yet. Ask in a post.</span>{{end}}</p>
+  {{end}}
+</header>
+{{if not .List}}
+<p class="empty">Nobody matches that. <a href="/people">Clear the filter.</a></p>
+{{else}}
+<div class="scroll">
+<table class="table" id="people" data-live="profile">
+  <thead><tr><th scope="col">Who</th><th scope="col">Can help with</th><th scope="col">Learning</th><th scope="col">Open to</th></tr></thead>
+  <tbody>
+  {{range .List}}
+    <tr>
+      <th scope="row"><a class="at" href="/u/{{.Handle}}">@{{.Handle}}</a></th>
+      <td>{{dash .Helps}}</td>
+      <td class="dim">{{dash .Learning}}</td>
+      <td class="green">{{openTo .}}</td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{end}}
+{{end}}{{end}}

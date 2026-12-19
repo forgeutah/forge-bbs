@@ -1,0 +1,41 @@
+{{define "main"}}{{$me := .Me}}{{with .Data}}
+<header class="head">
+  {{if .First}}
+  <div class="head-line"><h1>Welcome to Forge Utah</h1></div>
+  <p class="dim">Utah's community built for the builders. Share. Learn. Build.</p>
+  <p>Signed in as {{$me.Name}}{{if $me.Email}} ({{$me.Email}}){{end}}. This is how people find you.</p>
+  {{else}}
+  <div class="head-line"><h1>Your profile</h1></div>
+  <p class="dim">Name and email come from your Forge account.</p>
+  {{end}}
+</header>
+<form class="compose" method="post" action="/profile">
+  {{if .First}}<input type="hidden" name="first" value="1">{{end}}
+  {{if .Error}}<p class="problem" role="alert">{{.Error}}</p>{{end}}
+  <label class="label" for="handle">Handle</label>
+  <input id="handle" name="handle" value="{{.P.Handle}}" maxlength="20" required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="how people @ you">
+  <label class="label" for="helps">I can help with</label>
+  <input id="helps" name="helps" value="{{.P.Helps}}" maxlength="120" autocomplete="off" placeholder="go, postgres, distributed systems">
+  <label class="label" for="learning">I am learning</label>
+  <input id="learning" name="learning" value="{{.P.Learning}}" maxlength="120" autocomplete="off" placeholder="rust, ml infra">
+  <p class="dim small">Separate skills with commas.</p>
+  <fieldset class="kinds">
+    <legend class="label">Open to</legend>
+    <label><input type="checkbox" name="mentor" value="1"{{if .P.OpenMentor}} checked{{end}}> mentoring</label>
+    <label><input type="checkbox" name="pair" value="1"{{if .P.OpenPair}} checked{{end}}> pairing</label>
+    <label><input type="checkbox" name="talk" value="1"{{if .P.OpenTalk}} checked{{end}}> giving a talk</label>
+  </fieldset>
+  <fieldset class="kinds">
+    <legend class="label">Over SSH</legend>
+    <label><input type="checkbox" name="intro" value="1"{{if not .P.IntroOff}} checked{{end}}> play the login animation when I connect</label>
+  </fieldset>
+  <div class="actions">
+    <button class="btn primary">save</button>
+    {{if not .First}}<a class="btn" href="/u/{{$me.Handle}}">cancel</a>{{end}}
+  </div>
+</form>
+{{if .First}}
+<form method="post" action="/welcome/skip" class="skip-form"><button class="link">skip for now</button></form>
+<p class="dim">You start in the <strong>general</strong> board. The list of every board is next, to join more.</p>
+{{end}}
+{{end}}{{end}}

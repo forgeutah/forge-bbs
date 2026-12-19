@@ -31,6 +31,7 @@ before starting the service, because the token is not filled in yet.
 | 3 | Join the BBS VM to the Forge tailnet with a tag forge-proxy's ACL lets reach the proxy's HTTP port. | BBS VM |
 | 4 | Put the same token in `FORGE_BBS_PROXY_TOKEN`. Check `FORGE_BBS_PROXY_URL` and `FORGE_BBS_PROXY_HOST`. `sudo systemctl restart forge-bbs`. | BBS VM |
 | 5 | Give members a way in (below). | depends |
+| 6 | Optional: turn the web front end on ([WEB.md](WEB.md)). | BBS VM and proxy |
 
 Check step 4 from the BBS VM. This should print `{"error":"bad_fingerprint"}`,
 which means the token and the Host header were accepted:
@@ -64,6 +65,25 @@ Leaving both at their defaults means three failed attempts by anyone lock
 everyone out for 15 minutes.
 
 If forge-bbs runs on the public machine itself, the defaults are right.
+
+## Behind forge-proxy's SSH bastion instead
+
+Steps 1 to 4 above stay as they are: forge-bbs still asks forge-proxy whose
+key a member has. Step 5 changes. There is no forwarder; members SSH to
+forge-proxy and its bastion connects here.
+
+1. Set `FORGE_BBS_SSH_CA` in `/etc/forge-bbs.env` to the CA public key
+   forge-proxy logs at start (`ssh_ca_public_key`). Leave
+   `FORGE_BBS_PROXY_PROTOCOL` out. Restart.
+2. On forge-proxy, add `22=forge-bbs:23234|*|reconnect` to `SSH_UPSTREAMS`
+   and the BBS's host key to the proxy's `known_hosts`
+   (`ssh-keyscan -p 23234 forge-bbs`). forge-proxy's deploy/FLY.md, "Putting
+   an application behind the bastion", has the proxy's side in full.
+3. In the Tailscale ACL, let only forge-proxy's tag reach port 23234.
+
+With `reconnect` on the proxy's entry, restarting forge-bbs does not
+disconnect anyone: sessions end with exit status 75 and the bastion starts
+them again when the BBS is back.
 
 ## Everyday operations
 
