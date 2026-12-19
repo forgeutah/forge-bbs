@@ -152,9 +152,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.tab = tabThreads
 			return a, nil
 		case "2":
+			// The input is not focused yet, so 1 and 3 still switch tabs
+			// straight away. enter starts typing.
 			a.tab = tabChat
 			a.reloadChat()
-			return a, a.chat.focus()
+			return a, nil
 		case "3":
 			a.tab = tabPeople
 			a.reloadPeople()
