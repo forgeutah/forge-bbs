@@ -39,10 +39,17 @@ type threadsView struct {
 	preview []*store.Post
 
 	open *store.Thread
-	// posts is the open thread in reading order: each reply is followed by
-	// the replies to it. depth is how far each one is nested.
+	// all is every post in the open thread, oldest first.
+	all []*store.Post
+	// roots are the replies stepped into, outermost first: the screen shows
+	// the last one and what is under it. Empty shows the whole thread.
+	roots []int64
+	// posts is what is on screen, in reading order: each reply is followed
+	// by the replies to it. depth is how far each one is nested, and folded
+	// how many replies under it are tucked away (see foldDepth).
 	posts  []*store.Post
 	depth  []int
+	folded []int
 	pi     int
 	scroll int
 	// reserve is how many rows at the bottom the inline reply box is using.
@@ -90,6 +97,75 @@ func (t *threadsView) selectPost(id int64) {
 			t.pi = i
 		}
 	}
+}
+
+// foldedAt is how many replies are tucked away under the selected post.
+func (t *threadsView) foldedAt() int {
+	if t.pi < 0 || t.pi >= len(t.folded) {
+		return 0
+	}
+	return t.folded[t.pi]
+}
+
+// root is the reply the screen is stepped into, or 0 for the whole thread.
+func (t *threadsView) root() int64 {
+	if len(t.roots) == 0 {
+		return 0
+	}
+	return t.roots[len(t.roots)-1]
+}
+
+// rebuild lays out what is on screen from all and roots.
+func (t *threadsView) rebuild() {
+	t.posts, t.depth, t.folded = subTree(t.all, t.root(), foldDepth)
+	if len(t.posts) == 0 && len(t.roots) > 0 {
+		// The reply stepped into is gone: fall back to the whole thread.
+		t.roots = nil
+		t.posts, t.depth, t.folded = subTree(t.all, 0, foldDepth)
+	}
+	t.pi = clamp(t.pi, 0, max(len(t.posts)-1, 0))
+}
+
+// reveal puts the cursor on a post, stepping into the folded replies above
+// it as far as it takes to get the post on screen.
+func (t *threadsView) reveal(id int64) {
+	parent := make(map[int64]int64, len(t.all))
+	for _, p := range t.all {
+		parent[p.ID] = p.ParentID
+	}
+	if _, ok := parent[id]; !ok {
+		return
+	}
+	for range t.all {
+		shown := make(map[int64]int, len(t.posts))
+		for i, p := range t.posts {
+			shown[p.ID] = i
+		}
+		if _, ok := shown[id]; ok {
+			break
+		}
+		// Step into the nearest reply above it that is on screen and has
+		// replies folded away. If there is none, the post is outside the
+		// reply the screen is stepped into: start again from the top.
+		at, stepped := parent[id], false
+		for at != 0 {
+			if i, ok := shown[at]; ok {
+				if t.folded[i] > 0 {
+					t.roots, stepped = append(t.roots, at), true
+				}
+				break
+			}
+			at = parent[at]
+		}
+		if !stepped {
+			if len(t.roots) == 0 {
+				return
+			}
+			t.roots = nil
+		}
+		t.rebuild()
+	}
+	t.selectPost(id)
 }
 
 func (t *threadsView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
@@ -166,10 +242,10 @@ func (t *threadsView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 			if t.mode == viewNotes && t.ti < len(t.notes) {
 				land = t.notes[t.ti].Post
 			}
-			t.open, t.pi, t.scroll = cur, 0, 0
+			t.open, t.pi, t.scroll, t.roots = cur, 0, 0, nil
 			a.reloadPosts()
 			if land != 0 {
-				t.selectPost(land)
+				t.reveal(land)
 				t.keepVisible(a)
 			}
 			a.reloadBoards()
@@ -200,7 +276,7 @@ func (t *threadsView) moveBoard(a *App, d int) {
 // openDir shows the all-boards directory, with the cursor on the board
 // that was on screen.
 func (t *threadsView) openDir(a *App) {
-	t.open, t.posts, t.depth = nil, nil, nil
+	t.closeThread()
 	t.dir, t.di = true, t.bi
 	a.reloadBoards()
 }
@@ -370,8 +446,26 @@ func (t *threadsView) viewDir(a *App) (string, []hint, string) {
 func (t *threadsView) updateOpen(a *App, msg tea.KeyPressMsg) tea.Cmd {
 	switch msg.String() {
 	case "q", "esc", "left", "h", "backspace":
-		t.open, t.posts, t.depth = nil, nil, nil
+		if n := len(t.roots); n > 0 {
+			// Back up one level, onto the reply that was stepped into.
+			from := t.roots[n-1]
+			t.roots = t.roots[:n-1]
+			t.rebuild()
+			t.selectPost(from)
+			t.scroll = 0
+			t.keepVisible(a)
+			break
+		}
+		t.closeThread()
 		a.reloadThreads()
+	case "enter", "l", "right":
+		// Step into the replies folded away under the selected one.
+		if p := t.post(); p != nil && t.foldedAt() > 0 {
+			t.roots = append(t.roots, p.ID)
+			t.rebuild()
+			t.pi, t.scroll = min(1, len(t.posts)-1), 0
+			t.keepVisible(a)
+		}
 	case "j", "down":
 		t.pi = clamp(t.pi+1, 0, len(t.posts)-1)
 		t.keepVisible(a)
@@ -388,8 +482,8 @@ func (t *threadsView) updateOpen(a *App, msg tea.KeyPressMsg) tea.Cmd {
 		// r answers the selected post, so replies can chain as deep as the
 		// conversation goes. R answers the thread wherever the cursor is.
 		var to *store.Post
-		if msg.String() == "r" && t.pi > 0 {
-			to = t.post()
+		if p := t.post(); msg.String() == "r" && p != nil && len(t.all) > 0 && p.ID != t.all[0].ID {
+			to = p
 		}
 		a.compose = newReplyComposer(a, t.open, to)
 		t.reserve = a.compose.rows()
@@ -558,7 +652,8 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 		if head, starts := heading(i); starts || (inNotes && i == first) {
 			ll = append(ll, head)
 		}
-		at, mark, meta, bold := th.LastPostAt, glyph(th), threadMeta(th), th.Unread
+		// The time is when it was started, which is what the list is in order of.
+		at, mark, meta, bold := th.CreatedAt, glyph(th), threadMeta(th), th.Unread
 		switch {
 		case inNotes:
 			r := t.notes[i]
@@ -662,15 +757,82 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 // for a reply to the thread, 2 for a reply to that, and so on.
 func threadTree(posts []*store.Post) ([]*store.Post, []int) { return forum.Tree(posts) }
 
-// maxIndent is the most a nested reply is pushed right, in columns. Deeper
-// replies line up there.
+// maxIndent is the most a nested reply is pushed right, in columns.
 const maxIndent = 16
+
+// foldDepth is how many levels of replies are shown under the post at the
+// top of the screen. Replies deeper than that are folded into a "more
+// replies" line under the last one shown; enter steps into them, and the
+// count starts again from there.
+const foldDepth = 4
+
+func (t *threadsView) closeThread() {
+	t.open, t.all, t.roots, t.posts, t.depth, t.folded = nil, nil, nil, nil, nil, nil
+}
+
+// subTree is threadTree for part of a thread: the post root and what is
+// under it (the whole thread when root is 0), no more than limit levels
+// deep. folded says how many replies under each post were left out.
+func subTree(all []*store.Post, root int64, limit int) (posts []*store.Post, depth, folded []int) {
+	if len(all) == 0 {
+		return nil, nil, nil
+	}
+	known := make(map[int64]*store.Post, len(all))
+	for _, p := range all {
+		known[p.ID] = p
+	}
+	kids := map[int64][]*store.Post{}
+	for _, p := range all[1:] {
+		parent := p.ParentID
+		// A reply whose parent is gone, or is itself, hangs off the thread.
+		if known[parent] == nil || parent == p.ID || parent == all[0].ID {
+			parent = 0
+		}
+		kids[parent] = append(kids[parent], p)
+	}
+	var count func(id int64) int
+	count = func(id int64) int {
+		n := len(kids[id])
+		for _, k := range kids[id] {
+			n += count(k.ID)
+		}
+		return n
+	}
+	var walk func(parent int64, d int)
+	walk = func(parent int64, d int) {
+		for _, p := range kids[parent] {
+			posts, depth, folded = append(posts, p), append(depth, d), append(folded, 0)
+			if d >= limit {
+				folded[len(folded)-1] = count(p.ID)
+				continue
+			}
+			walk(p.ID, d+1)
+		}
+	}
+	top := all[0]
+	if root != 0 {
+		if top = known[root]; top == nil || root == all[0].ID {
+			return nil, nil, nil
+		}
+	}
+	posts, depth, folded = []*store.Post{top}, []int{0}, []int{0}
+	if root == 0 {
+		walk(0, 1)
+	} else {
+		walk(root, 1)
+	}
+	return posts, depth, folded
+}
 
 // layout renders the open thread into lines and records where each post
 // starts, so the selected post can be scrolled into view.
 func (t *threadsView) layout(a *App, w int) (lines []string, starts []int) {
 	now := a.now()
 	inner := min(w-4, 100)
+	if len(t.roots) > 0 && len(t.posts) > 0 {
+		// Stepped into a reply: say so, and how to get back.
+		lines = append(lines, "  "+sDim.Render(fit("↰ replies under @"+t.posts[0].AuthorHandle+"'s reply · h goes back up", inner)))
+	}
 	for i, p := range t.posts {
 		starts = append(starts, len(lines))
 		mark := "  "
@@ -699,6 +861,10 @@ func (t *threadsView) layout(a *App, w int) (lines []string, starts []int) {
 		lines = append(lines, mark+indent+head)
 		for _, l := range renderBody(p.Body, inner-len(indent)) {
 			lines = append(lines, mark+indent+l)
+		}
+		if i < len(t.folded) && t.folded[i] > 0 {
+			more := sFlame.Render("▸ "+plural(t.folded[i], "more reply", "more replies")) + sDim.Render(" · enter to open")
+			lines = append(lines, mark+indent+"  "+more)
 		}
 		// A faint rule between posts; nothing under the last one.
 		if i < len(t.posts)-1 {
@@ -782,7 +948,11 @@ func (t *threadsView) viewOpen(a *App) (string, []hint, string) {
 	cols := [][]string{column(ml, mainW, h)}
 	if railW > 0 {
 		rl := []string{" " + sLabel.Render("ACTIONS")}
-		for _, k := range [][2]string{{"r", "reply to selected"}, {"R", "reply to original post (OP)"}, {"+", "mark helpful"}, {"a", "accept as answer"}, {"h", "back to board"}} {
+		back := "back to board"
+		if len(t.roots) > 0 {
+			back = "back up a level"
+		}
+		for _, k := range [][2]string{{"r", "reply to selected"}, {"R", "reply to original post (OP)"}, {"+", "mark helpful"}, {"a", "accept as answer"}, {"h", back}} {
 			rl = append(rl, " "+sStrong.Render(k[0])+"  "+sText.Render(k[1]))
 		}
 		rl = append(rl, "", " "+sLabel.Render("IN THIS POST"))
@@ -800,5 +970,8 @@ func (t *threadsView) viewOpen(a *App) (string, []hint, string) {
 		cols = append(cols, column(rl, railW, h))
 	}
 	hints := []hint{{"j/k", "next reply"}, {"r", "reply to this"}, {"R", "reply to OP"}, {"+", "helpful"}, {"a", "accept answer"}, {"h", "back"}}
+	if n := t.foldedAt(); n > 0 {
+		hints = append([]hint{{"enter", "open " + plural(n, "more reply", "more replies")}}, hints...)
+	}
 	return joinCols(h, cols...), hints, th.BoardSlug + " › " + th.Title
 }
