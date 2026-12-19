@@ -1,9 +1,10 @@
-# Tests every pull request, and deploys main to Fly.io once the tests pass.
+# Tests every pull request and every push to main.
 #
-# Needs one repository secret, FLY_API_TOKEN: a deploy token for this app
-# only, from `fly tokens create deploy -a forge-bbs`. See deploy/FLY.md.
+# It no longer deploys. The BBS moved from Fly.io to a VM on 2026-12-19, and
+# a merge must not bring the old Fly app back to life. Deploy to the VM from
+# a checkout with deploy/deploy.sh (see deploy/RUNBOOK.md).
 
-name: deploy
+name: test
 
 on:
   push:
@@ -23,22 +24,3 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test -race ./...
-
-  deploy:
-    name: deploy to Fly.io
-    if: github.event_name == 'push'
-    needs: test
-    runs-on: ubuntu-latest
-    # One deploy at a time, and never cancel one halfway: the app is a
-    # single machine, so a half-finished deploy is an outage.
-    concurrency:
-      group: fly-deploy
-      cancel-in-progress: false
-    steps:
-      - uses: actions/checkout@v4
-      - uses: superfly/flyctl-actions/setup-flyctl@master
-      # The image is built on Fly's builders. A deploy replaces the machine,
-      # so open sessions are closed and members reconnect.
-      - run: flyctl deploy --remote-only
-        env:
-          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}

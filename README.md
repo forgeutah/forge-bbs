@@ -121,42 +121,49 @@ forge-proxy. See [The web front end](#the-web-front-end) below and
   are not here: announcing new threads in Slack, a Slack message when
   someone replies to you, and "Move to forum" from a Slack thread.
 
-### The planned move (decided 2026-12-18, not started)
+### The move to an exe.dev VM (decided 2026-12-18, switched 2026-12-19)
 
-forge-bbs is to move from Fly.io to an exe.dev VM. forge-proxy has the
-public address and is in front of both doors: it serves the web front end,
-and its SSH bastion carries SSH. Tailscale connects the two. One name
-(`bbs.forgeut.dev`) then works for both.
+forge-bbs moved from Fly.io to an exe.dev VM. forge-proxy has the public
+address and is in front of both doors: it serves the web front end, and its
+SSH bastion carries SSH. Tailscale connects the two. One name
+(`bbs.forgeut.dev`) is meant to work for both.
 
 This reverses an earlier decision (members SSH straight to the BBS, no
 identity in certificates). Behind the bastion a member's own key never
 reaches forge-bbs, so the certificate is the only thing that can say who
 they are. forge-bbs has that mode now: see
 [Behind forge-proxy's SSH bastion](#behind-forge-proxys-ssh-bastion). The
-direct mode is still there and is what the Fly deployment uses.
+direct mode is still in the code and is what the old Fly app used.
 
-Done so far (2026-12-19): the VM `forge-bbs.exe.xyz` exists, is on the
-tailnet as `forge-bbs` tagged `tag:iap-client`, and runs this branch in
-bastion mode with the web front end on. forge-proxy on the tailnet can reach
-both of its ports. Nothing points members at it yet.
+Where it stands (2026-12-19, 01:10 UTC): **the switch has happened.**
+`bbs.forgeut.dev` points at forge-proxy on Fly, whose port 22 forwards to
+the VM. `ssh bbs.forgeut.dev` was tried end to end and signs a member in on
+the VM.
 
-What the move still needs:
+- The VM is `forge-bbs.exe.xyz`, on the tailnet as `forge-bbs` tagged
+  `tag:iap-client`, running in bastion mode with the web front end on.
+- The data was copied with `deploy/migrate-from-fly.sh` at 00:57 UTC. The
+  old database was compared afterwards and had nothing newer: no post, chat
+  message or member was left behind.
+- Identity lookups go to `https://auth.forgeut.dev`, because the tailnet
+  ACL does not let the VM reach the proxy's HTTP port.
+- This repository no longer deploys on merge. Use `deploy/deploy.sh`.
 
-- **On forge-proxy:** a release with "applications behind the bastion"
-  (its branch `feat/ssh-bastion-reconnect`), an `SSH_UPSTREAMS` entry
-  `22=forge-bbs:23234|*|reconnect`, an `UPSTREAMS` entry for the web side,
-  and the BBS's host key in the proxy's `known_hosts`.
-- **Members will see a new host key**, forge-proxy's, and their ssh client
-  will warn that the host changed. Say so before the switch.
-- **On the VM:** deploy/RUNBOOK.md, with `FORGE_BBS_SSH_CA` set beside the
-  `FORGE_BBS_PROXY_*` settings, then deploy/WEB.md.
-- **Bring the data across** with `deploy/migrate-from-fly.sh`, at the
-  moment members stop reaching the Fly BBS. It was rehearsed on 2026-12-19
-  (14 members, 15 posts, 29 replies), so the VM holds a copy that is going
-  stale; run it again at the switch.
-- **`.github/workflows/deploy.yml` deploys to Fly on every merge to
-  `main`.** Replace or remove it at the move, with `Dockerfile`, `fly.toml`
-  and deploy/FLY.md.
+Still to do:
+
+- **The web side on forge-proxy:** an `UPSTREAMS` entry
+  `bbs.forgeut.dev=http://forge-bbs:8080` and a certificate for
+  `bbs.forgeut.dev` on the proxy's Fly app. Until then
+  `https://bbs.forgeut.dev` does not answer.
+- **The old Fly app `forge-bbs`** is still running at its own address,
+  with the old database on its volume. Stop it, so that nobody with a stale
+  DNS answer posts into a database nobody reads, and delete it once the VM
+  has proved itself. Then `Dockerfile`, `fly.toml`, deploy/FLY.md and
+  `deploy/migrate-from-fly.sh` can go.
+- **Tailscale ACL:** only forge-proxy's tag should reach ports 23234 and
+  8080 on `forge-bbs`.
+- **Tell members about the host key.** They now see forge-proxy's, so an
+  ssh client that connected before warns that the host changed, once.
 
 ### Decisions already made
 
