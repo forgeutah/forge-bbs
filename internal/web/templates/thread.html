@@ -1,7 +1,7 @@
 {{define "main"}}{{with .Data}}
 {{$t := .T}}{{$can := .CanAccept}}
 <header class="head">
-  <p class="crumb"><a href="/b/{{.T.BoardSlug}}">{{.T.BoardSlug}}</a> ›</p>
+  <p class="crumb"><a data-back href="/b/{{.T.BoardSlug}}">{{.T.BoardSlug}}</a> ›</p>
   <div class="head-line">
     <h1>{{.T.Title}}</h1>
   </div>

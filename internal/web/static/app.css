@@ -305,6 +305,35 @@ main:has(.chat) { padding: 0; display: flex; min-height: 0; }
 .here a { color: var(--text); }
 .here .label { margin-bottom: 0.3rem; }
 
+/* ---------------------------------------------------------------- keys */
+
+/* The cursor the keyboard moves, drawn as the terminal draws its own: a
+   flame bar down the left and a lifted background. */
+.row.kcur, .side-row.kcur { background: var(--ink-3); border-left-color: var(--ember); }
+.row.kcur .title, .side-row.kcur { color: var(--white); font-weight: 700; }
+.table tbody tr.kcur { background: var(--ink-3); box-shadow: inset 3px 0 var(--ember); }
+.post.kcur { border-left-color: var(--ember); }
+.msgs.selecting .msg input { opacity: 1; }
+
+.keys { color: var(--dim); flex: 1 1 100%; }
+.keys:empty { display: none; }
+.keys b { color: var(--white); font-weight: 700; margin-left: 1.1rem; }
+.keys b:first-child { margin-left: 0; }
+.keys .where { color: var(--ember); margin-left: 1.1rem; }
+
+.help-screen {
+  position: fixed; inset: 0; z-index: 20; overflow-y: auto;
+  background: var(--ink-1); padding: 1.5rem 1.25rem;
+}
+.help-screen h2 { color: var(--white); margin-bottom: 1rem; }
+.help-screen dl { display: grid; grid-template-columns: 9rem minmax(0, 1fr); gap: 0.15rem 1rem; margin: 0; max-width: 52rem; }
+.help-screen dt { color: var(--white); font-weight: 700; }
+.help-screen dd { margin: 0; }
+.help-screen .label { grid-column: 1 / -1; margin-top: 1rem; }
+
+/* Key hints are for a keyboard. A phone does not get them. */
+@media (pointer: coarse) { .keys { display: none; } }
+
 /* -------------------------------------------------------------- narrow */
 
 @media (max-width: 62rem) {

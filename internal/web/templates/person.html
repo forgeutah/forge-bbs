@@ -1,12 +1,12 @@
 {{define "main"}}{{with .Data}}
 <header class="head">
-  <p class="crumb"><a href="/people">people</a> ›</p>
+  <p class="crumb"><a data-back href="/people">people</a> ›</p>
   <div class="head-line">
     <h1>@{{.M.Handle}}</h1>
     {{if .Online}}<span class="on">● here now</span>{{end}}
   </div>
   <p class="dim">{{.M.Name}} · member since {{month .M.CreatedAt}}</p>
-  {{if .IsMe}}<div class="actions"><a class="btn primary" href="/profile">edit my profile</a></div>{{end}}
+  {{if .IsMe}}<div class="actions"><a class="btn primary" data-edit href="/profile">edit my profile</a></div>{{end}}
 </header>
 <dl class="facts">
   <dt class="label">Can help with</dt><dd>{{dash .M.Helps}}</dd>

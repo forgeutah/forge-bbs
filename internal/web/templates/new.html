@@ -1,6 +1,6 @@
 {{define "main"}}{{with .Data}}
 <header class="head">
-  <p class="crumb"><a href="/b/{{.Board.Slug}}">{{.Board.Slug}}</a> ›</p>
+  <p class="crumb"><a data-back href="/b/{{.Board.Slug}}">{{.Board.Slug}}</a> ›</p>
   <div class="head-line"><h1>new post</h1></div>
   {{if .FromChat}}<p class="dim">Lifted from chat in {{.FromChat}}. Chat clears after 7 days; a post stays.</p>{{end}}
 </header>

@@ -415,7 +415,14 @@ does in a browser shows up in another member's terminal at once.
   post from these messages", people and profiles, `@` completion, and live
   updates. Each post has an address (`/t/12`), which the terminal cannot
   give you.
-- **What is not:** the login animation, and the terminal's keys.
+- **The terminal's keys work.** `j`/`k` move a cursor, `enter` opens,
+  `1 2 3` switch tabs, `r`, `R`, `+`, `a`, `n`, `b`, `m`, `M`, `h`/`l`,
+  `v` then `t`, `/`, `e` and `?` do what they do over SSH, and the bottom
+  line lists the keys for the screen you are on. Two are missing because
+  browsers keep them: `ctrl+n`/`ctrl+p` for the next room (use `esc`, then
+  `j`/`k`) and `ctrl+t` for a new post's kind. `esc` leaves a text box
+  without discarding what is in it.
+- **What is not:** the login animation, and folding deep replies.
 
 [deploy/WEB.md](deploy/WEB.md) is how to turn it on.
 

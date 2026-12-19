@@ -31,7 +31,7 @@
   </fieldset>
   <div class="actions">
     <button class="btn primary">save</button>
-    {{if not .First}}<a class="btn" href="/u/{{$me.Handle}}">cancel</a>{{end}}
+    {{if not .First}}<a class="btn" data-back href="/u/{{$me.Handle}}">cancel</a>{{end}}
   </div>
 </form>
 {{if .First}}
