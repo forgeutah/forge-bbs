@@ -113,7 +113,7 @@ main { padding: 1rem 1.25rem 2rem; min-width: 0; }
 }
 .side-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .side-row:hover { background: var(--ink-2); text-decoration: none; }
-.side-row.here { background: var(--ink-3); border-left-color: var(--ember); color: var(--white); font-weight: 700; }
+.side-row.here { border-left-color: var(--dim); color: var(--white); font-weight: 700; }
 .side-row.guest { color: var(--dim); }
 .side-row.all { margin-top: 0.9rem; color: var(--dim); }
 .side-row .n { color: var(--ember); font-weight: 400; }
@@ -166,9 +166,10 @@ button.link:hover { text-decoration: underline; }
   border-left: 3px solid transparent;
   color: var(--text);
 }
-.row:hover, .row:focus-visible { background: var(--ink-3); border-left-color: var(--ember); text-decoration: none; }
+.row:hover { background: var(--ink-2); text-decoration: none; }
+.row:focus-visible { outline-offset: -2px; }
 .row .title { overflow-wrap: anywhere; }
-.row.unread .title, .row:hover .title { color: var(--white); font-weight: 700; }
+.row.unread .title { color: var(--white); font-weight: 700; }
 .row .ago { color: var(--dim); padding-left: 1rem; }
 .row .meta { grid-column: 2 / -1; color: var(--dim); overflow-wrap: anywhere; }
 
@@ -212,7 +213,7 @@ button.link:hover { text-decoration: underline; }
   scroll-margin-top: 3.5rem;
 }
 .post.answer { border-left-color: var(--green); }
-.post:target { border-left-color: var(--ember); background: var(--ink-2); }
+.post:target { background: var(--ink-2); }
 .post.d1 { margin-left: 1.5rem; }
 .post.d2 { margin-left: 3rem; }
 .post.d3 { margin-left: 4.5rem; }
@@ -266,6 +267,7 @@ fieldset { border: 0; margin: 0; padding: 0; }
 }
 .mention-list li { padding: 0.2rem 0.6rem; cursor: pointer; color: var(--cyan); }
 .mention-list li span { color: var(--dim); }
+.mention-list li:hover { color: var(--white); }
 .mention-list li[aria-selected="true"] { background: var(--ink-3); color: var(--white); font-weight: 700; box-shadow: inset 3px 0 var(--ember); }
 
 .facts { display: grid; grid-template-columns: 10rem minmax(0, 1fr); gap: 0.5rem 1rem; max-width: var(--measure); margin: 0; }
@@ -308,7 +310,12 @@ main:has(.chat) { padding: 0; display: flex; min-height: 0; }
 /* ---------------------------------------------------------------- keys */
 
 /* The cursor the keyboard moves, drawn as the terminal draws its own: a
-   flame bar down the left and a lifted background. */
+   flame bar down the left and a lifted background. Nothing else on the page
+   gets the flame bar, so it is never mistaken for these:
+     the mouse over a row   a background one step up, and nothing more
+     where you are          white and bold, with a grey bar (.side-row.here)
+     the post a link named  a background one step up (.post:target)
+     the tab key's focus    the outline every focused element gets */
 .row.kcur, .side-row.kcur { background: var(--ink-3); border-left-color: var(--ember); }
 .row.kcur .title, .side-row.kcur { color: var(--white); font-weight: 700; }
 .table tbody tr.kcur { background: var(--ink-3); box-shadow: inset 3px 0 var(--ember); }
