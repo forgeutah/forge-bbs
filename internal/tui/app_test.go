@@ -403,12 +403,22 @@ func TestChatIsLiveAndTurnsIntoThreads(t *testing.T) {
 	h.Subscribe(mia.me.ID, mia.me.Handle, func(hub.Event) {})
 	press(sam, "esc", "2")
 	press(mia, "esc")
+	// Arriving on chat does not focus the input: 1 and 3 still switch tabs.
+	if sam.chat.typing {
+		t.Fatal("the chat input took focus on arrival")
+	}
+	mustContain(t, sam, "› press enter to type")
+	press(sam, "3", "2", "1", "2")
+	if sam.tab != tabChat || sam.chat.typing || sam.chat.input.Value() != "" {
+		t.Fatalf("tab keys did not switch freely: tab=%d typing=%v input=%q", sam.tab, sam.chat.typing, sam.chat.input.Value())
+	}
+	press(sam, "enter")
 
 	press(sam, "can pgbouncer do prepared statements in transaction mode?", "enter")
 	deliver(hub.Event{Kind: hub.Chat, Room: lobbyKey, MemberID: sam.me.ID})
 	// mia is on the threads tab, so the chat tab shows an unread count.
 	mustContain(t, mia, "2 chat (1)")
-	press(mia, "2")
+	press(mia, "2", "enter")
 	mustContain(t, mia, "@sam can pgbouncer do prepared statements", "HERE NOW · 2")
 	press(mia, "yes, from 1.21 on", "enter")
 	deliver(hub.Event{Kind: hub.Chat, Room: lobbyKey, MemberID: mia.me.ID})

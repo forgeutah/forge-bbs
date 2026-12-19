@@ -136,7 +136,7 @@ func TestAtCompletesInChat(t *testing.T) {
 	w := newWorld(t)
 	mia := w.join(t, 1, "mia")
 	w.join(t, 2, "tomk")
-	press(mia, "esc", "2", "hey @to")
+	press(mia, "esc", "2", "enter", "hey @to")
 	mustContain(t, mia, "▸ @tomk", "tab pick")
 	dump(t, "21-mention-chat", mia)
 	// enter picks the name; it does not send half a message.

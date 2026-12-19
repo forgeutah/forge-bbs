@@ -303,7 +303,7 @@ func TestLinkedKeysGoStraightInAndChatIsLive(t *testing.T) {
 
 	// Bob says something; it shows up on Alice's screen without her doing anything.
 	at.seen.Reset()
-	bt.send("hello from bob\r")
+	bt.send("\rhello from bob\r")
 	at.expect("@bob hello from bob")
 }
 
