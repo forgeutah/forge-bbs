@@ -52,6 +52,8 @@ code { color: var(--white); }
 .amber { color: var(--amber); }
 .on { color: var(--green); }
 .at { color: var(--cyan); }
+/* Someone named inside the text: white, so it is not taken for the author. */
+.at.ref { color: var(--white); }
 .label {
   display: block;
   color: var(--dim);

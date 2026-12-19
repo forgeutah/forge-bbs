@@ -310,7 +310,7 @@ func TestPostReplyNotifyAndAccept(t *testing.T) {
 	// Opening the thread reads it.
 	page := s.get(sam, "/t/1")
 	wantBody(t, page, http.StatusOK, "Which sqlite driver?", "needs an answer", `class="post d2"`,
-		"&lt;script&gt;alert(1)&lt;/script&gt;", `<a class="at" href="/u/sam">@sam</a>`)
+		"&lt;script&gt;alert(1)&lt;/script&gt;", `<a class="at ref" href="/u/sam">@sam</a>`)
 	if strings.Contains(page.Body.String(), "<script>alert") {
 		t.Fatal("a post's HTML was not escaped")
 	}
@@ -424,6 +424,12 @@ func TestChatRoomsComeWithJoinedBoards(t *testing.T) {
 		t.Fatal("no chat event was published")
 	}
 	wantBody(t, s.get(mia, "/chat/go"), http.StatusOK, "hello &lt;b&gt;go&lt;/b&gt;", `data-live="chat:board:go"`)
+
+	// Someone named in a message is marked apart from the message's author.
+	s.do(request(http.MethodPost, "/chat/go", mia, url.Values{"body": {"thanks @sam, not a@b.co"}}, nil))
+	wantBody(t, s.get(mia, "/chat/go"), http.StatusOK,
+		`<a class="at" href="/u/mia">@mia</a>`,
+		`thanks <a class="at ref" href="/u/sam">@sam</a>, not a@b.co`)
 }
 
 func TestChatBecomesAPostDraft(t *testing.T) {
@@ -505,9 +511,9 @@ func TestRenderBody(t *testing.T) {
 		{"link", "see https://go.dev/doc/. ok", `<div class="prose">see <a href="https://go.dev/doc/" rel="noopener noreferrer nofollow">https://go.dev/doc/</a>. ok</div>`},
 		{"link cannot carry markup", `https://x.example/"><script>`, `<div class="prose"><a href="https://x.example/" rel="noopener noreferrer nofollow">https://x.example/</a>&#34;&gt;&lt;script&gt;</div>`},
 		{"javascript is not a link", "javascript:alert(1)", `<div class="prose">javascript:alert(1)</div>`},
-		{"mention", "thanks @Dana.W.", `<div class="prose">thanks <a class="at" href="/u/dana.w">@Dana.W</a>.</div>`},
+		{"mention", "thanks @Dana.W.", `<div class="prose">thanks <a class="at ref" href="/u/dana.w">@Dana.W</a>.</div>`},
 		{"email is not a mention", "mail me@example.com", `<div class="prose">mail me@example.com</div>`},
-		{"code", "before\n```go\nif a < b {\n\treturn\n}\n```\nafter @sam", "<div class=\"prose\">before</div><pre><code>if a &lt; b {\n    return\n}</code></pre><div class=\"prose\">after <a class=\"at\" href=\"/u/sam\">@sam</a></div>"},
+		{"code", "before\n```go\nif a < b {\n\treturn\n}\n```\nafter @sam", "<div class=\"prose\">before</div><pre><code>if a &lt; b {\n    return\n}</code></pre><div class=\"prose\">after <a class=\"at ref\" href=\"/u/sam\">@sam</a></div>"},
 		{"mention in code is left alone", "```\n@sam https://x.example\n```", "<pre><code>@sam https://x.example</code></pre>"},
 		{"open fence runs to the end", "```\nx", "<pre><code>x</code></pre>"},
 	}

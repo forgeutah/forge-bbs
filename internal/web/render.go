@@ -41,6 +41,8 @@ func loadPages() (pages, error) {
 			return s
 		},
 		"sub": func(a, b int) int { return a - b },
+		// said is a chat message: plain text, with its @handles linked.
+		"said": func(body string) template.HTML { return template.HTML(mentions(body)) },
 	}
 	out := pages{}
 	for _, name := range pageFiles {
@@ -231,7 +233,9 @@ func inline(s string) string {
 	}
 }
 
-// mentions escapes text that holds no links, linking each @handle.
+// mentions escapes text that holds no links, linking each @handle. The
+// link is marked ref so it is drawn lighter than the text, and not in the
+// colour of the author's name at the head of a post or chat line.
 func mentions(s string) string {
 	var out strings.Builder
 	last := 0
@@ -241,7 +245,7 @@ func mentions(s string) string {
 		end := m[4] + len(handle)
 		out.WriteString(html.EscapeString(s[last:m[3]]))
 		esc := html.EscapeString(handle)
-		out.WriteString(`<a class="at" href="/u/` + strings.ToLower(esc) + `">@` + esc + `</a>`)
+		out.WriteString(`<a class="at ref" href="/u/` + strings.ToLower(esc) + `">@` + esc + `</a>`)
 		last = end
 	}
 	out.WriteString(html.EscapeString(s[last:]))
