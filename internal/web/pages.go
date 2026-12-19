@@ -84,7 +84,9 @@ func threadRow(t *store.Thread, withBoard bool) row {
 	if withBoard {
 		meta = t.BoardSlug + " · " + meta
 	}
-	return row{Href: fmt.Sprintf("/t/%d", t.ID), Mark: mark(t), Title: t.Title, Meta: meta, At: t.LastPostAt, Bold: t.Unread}
+	// The time is when it was started, which is what the lists are in
+	// order of: a reply does not move a post.
+	return row{Href: fmt.Sprintf("/t/%d", t.ID), Mark: mark(t), Title: t.Title, Meta: meta, At: t.CreatedAt, Bold: t.Unread}
 }
 
 // welcomeCookie is set when a new member skips the welcome page, so the
