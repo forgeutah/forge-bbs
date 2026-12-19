@@ -255,9 +255,9 @@ func (c *chatView) view(a *App) (string, []hint, string) {
 		for j, l := range lines {
 			if j == 0 {
 				rest := strings.TrimPrefix(l, prefix)
-				l = sDim.Render(m.CreatedAt.Format("15:04")) + " " + sCyan.Render("@"+m.AuthorHandle) + " " + sText.Render(rest)
+				l = sDim.Render(m.CreatedAt.Format("15:04")) + " " + sCyan.Render("@"+m.AuthorHandle) + " " + textLine(rest)
 			} else {
-				l = sText.Render(l)
+				l = textLine(l)
 			}
 			if c.selecting && i >= c.selFrom && i <= c.selTo {
 				ml = append(ml, cursorRow(" "+l, mw))

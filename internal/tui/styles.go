@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"regexp"
 	"strings"
 	"time"
 
@@ -44,6 +45,9 @@ var (
 	sBrand  = lipgloss.NewStyle().Background(cInk2).Foreground(cEmber).Bold(true)
 	sCode   = lipgloss.NewStyle().Background(cInk0).Foreground(cText)
 	sErr    = lipgloss.NewStyle().Foreground(cEmber).Bold(true)
+	// sAt is an @handle inside running text: a step lighter than the text
+	// around it, and not the cyan of the author's name at the head of a post.
+	sAt = lipgloss.NewStyle().Foreground(cWhite)
 )
 
 // fit truncates or pads s to exactly w cells.
@@ -148,10 +152,37 @@ func renderBody(body string, w int) []string {
 			continue
 		}
 		for _, l := range wrap(raw, w) {
-			out = append(out, sText.Render(l))
+			out = append(out, textLine(l))
 		}
 	}
 	return out
+}
+
+// atRe finds an @handle in running text. The @ must not sit inside a word,
+// so an email address is not one. It is the rule the web pages link by.
+var atRe = regexp.MustCompile(`(^|[^A-Za-z0-9._@-])(@[A-Za-z0-9][A-Za-z0-9._-]{0,19})`)
+
+// textLine styles one line of a post or chat message: body text, with each
+// @handle a step lighter. Punctuation that ends the handle stays text, so
+// "thanks @dana." lights up @dana and not the full stop.
+func textLine(l string) string {
+	var out strings.Builder
+	at := 0
+	for _, m := range atRe.FindAllStringSubmatchIndex(l, -1) {
+		start, end := m[4], m[5]
+		for end > start+2 && strings.ContainsRune("._-", rune(l[end-1])) {
+			end--
+		}
+		if start > at {
+			out.WriteString(sText.Render(l[at:start]))
+		}
+		out.WriteString(sAt.Render(l[start:end]))
+		at = end
+	}
+	if at < len(l) || at == 0 {
+		out.WriteString(sText.Render(l[at:]))
+	}
+	return out.String()
 }
 
 // ago renders a compact relative time: now, 5m, 2h, 3d, 2w.
