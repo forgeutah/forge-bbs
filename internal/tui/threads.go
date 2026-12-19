@@ -6,6 +6,7 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/forgeutah/forge-bbs/internal/forum"
 	"github.com/forgeutah/forge-bbs/internal/hub"
 	"github.com/forgeutah/forge-bbs/internal/store"
 )
@@ -239,7 +240,7 @@ func (t *threadsView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 			// From notifications, land on the post that is the news.
 			var land int64
 			if t.mode == viewNotes && t.ti < len(t.notes) {
-				land = t.notes[t.ti].post
+				land = t.notes[t.ti].Post
 			}
 			t.open, t.pi, t.scroll, t.roots = cur, 0, 0, nil
 			a.reloadPosts()
@@ -526,19 +527,7 @@ func glyph(t *store.Thread) string {
 	return sDim.Render("·")
 }
 
-func threadMeta(t *store.Thread) string {
-	parts := []string{"@" + t.AuthorHandle}
-	switch {
-	case t.Answered():
-		parts = append(parts, "answered")
-	case t.Kind == store.KindQuestion:
-		parts = append(parts, "needs an answer")
-	case t.Kind == store.KindShow:
-		parts = append(parts, "show-and-tell")
-	}
-	parts = append(parts, plural(t.Replies, "reply", "replies"))
-	return strings.Join(parts, " · ")
-}
+func threadMeta(t *store.Thread) string { return forum.ThreadMeta(t) }
 
 func (t *threadsView) view(a *App) (string, []hint, string) {
 	if t.open != nil {
@@ -629,18 +618,18 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 		if !inNotes {
 			return "", false
 		}
-		slug := t.notes[i].boardSlug
+		slug := t.notes[i].BoardSlug
 		fresh := 0
 		for _, r := range t.notes {
-			if r.boardSlug == slug {
-				fresh += r.unread
+			if r.BoardSlug == slug {
+				fresh += r.Unread
 			}
 		}
 		h := " " + sLabel.Render(strings.ToUpper(slug))
 		if fresh > 0 {
 			h += sFlame.Render(fmt.Sprintf("  %d new", fresh))
 		}
-		return h, i == 0 || t.notes[i-1].boardSlug != slug
+		return h, i == 0 || t.notes[i-1].BoardSlug != slug
 	}
 	height := func(i int) int {
 		if _, starts := heading(i); starts {
@@ -668,7 +657,7 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 		switch {
 		case inNotes:
 			r := t.notes[i]
-			at, meta, bold = r.at, r.summary(), r.unread > 0
+			at, meta, bold = r.At, r.Summary(), r.Unread > 0
 			mark = sDim.Render("·")
 			if bold {
 				mark = sFlame.Render("●")
@@ -766,34 +755,7 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 // each reply followed at once by the replies to it, oldest first at every
 // level. It returns how deep each one is nested: 0 for the opening post, 1
 // for a reply to the thread, 2 for a reply to that, and so on.
-func threadTree(posts []*store.Post) ([]*store.Post, []int) {
-	if len(posts) == 0 {
-		return nil, nil
-	}
-	known := make(map[int64]bool, len(posts))
-	for _, p := range posts {
-		known[p.ID] = true
-	}
-	kids := map[int64][]*store.Post{}
-	for _, p := range posts[1:] {
-		parent := p.ParentID
-		// A reply whose parent is gone, or is itself, hangs off the thread.
-		if !known[parent] || parent == p.ID || parent == posts[0].ID {
-			parent = 0
-		}
-		kids[parent] = append(kids[parent], p)
-	}
-	out, depth := []*store.Post{posts[0]}, []int{0}
-	var walk func(parent int64, d int)
-	walk = func(parent int64, d int) {
-		for _, p := range kids[parent] {
-			out, depth = append(out, p), append(depth, d)
-			walk(p.ID, d+1)
-		}
-	}
-	walk(0, 1)
-	return out, depth
-}
+func threadTree(posts []*store.Post) ([]*store.Post, []int) { return forum.Tree(posts) }
 
 // maxIndent is the most a nested reply is pushed right, in columns.
 const maxIndent = 16

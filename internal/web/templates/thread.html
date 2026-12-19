@@ -1,0 +1,55 @@
+{{define "main"}}{{with .Data}}
+{{$t := .T}}{{$can := .CanAccept}}
+<header class="head">
+  <p class="crumb"><a data-back href="/b/{{.T.BoardSlug}}">{{.T.BoardSlug}}</a> ›</p>
+  <div class="head-line">
+    <h1>{{.T.Title}}</h1>
+  </div>
+</header>
+<div class="thread">
+<div class="thread-main">
+<div id="posts" data-live="thread:{{.T.ID}}">
+  <p class="state">{{if .T.Answered}}<span class="green">✓ answered</span> · {{else if eq .T.Kind "question"}}<span class="amber">? needs an answer</span> · {{else if eq .T.Kind "show"}}<span class="cyan">◆ show-and-tell</span> · {{end}}<span class="dim">{{plural .T.Replies "reply" "replies"}}</span></p>
+  {{range .Posts}}
+  <article class="post d{{.Depth}}{{if .Answer}} answer{{end}}" id="p{{.ID}}">
+    <header class="post-head">
+      <a class="at" href="/u/{{.AuthorHandle}}">@{{.AuthorHandle}}</a>
+      <time class="dim" datetime="{{stamp .CreatedAt}}">· {{ago .CreatedAt}}</time>
+      {{if .Answer}}<span class="green">✓ answer</span>{{end}}
+      {{if .Helpful}}<span class="dim">· {{plural .Helpful "person" "people"}} found this helpful{{if .MarkedByMe}} <span class="green">(you)</span>{{end}}</span>{{end}}
+    </header>
+    {{.Body}}
+    <footer class="post-actions">
+      {{if .Opening}}
+      <a href="/t/{{$t.ID}}#reply" data-reply="">reply</a>
+      {{else}}
+      <a href="/t/{{$t.ID}}?reply={{.ID}}#reply" data-reply="{{.ID}}" data-handle="{{.AuthorHandle}}">reply</a>
+      {{end}}
+      {{if not .Mine}}
+      <form method="post" action="/t/{{$t.ID}}/helpful"><input type="hidden" name="post" value="{{.ID}}"><button class="link">{{if .MarkedByMe}}not helpful after all{{else}}helpful{{end}}</button></form>
+      {{end}}
+      {{if and $can (not .Opening)}}
+      <form method="post" action="/t/{{$t.ID}}/answer"><input type="hidden" name="post" value="{{.ID}}"><button class="link">{{if .Answer}}not the answer{{else}}accept as answer{{end}}</button></form>
+      {{end}}
+    </footer>
+  </article>
+  {{end}}
+</div>
+<form class="compose" id="reply" method="post" action="/t/{{.T.ID}}/reply">
+  <input type="hidden" name="parent" value="{{if .ReplyTo}}{{.ReplyTo.ID}}{{end}}">
+  <p class="replying" id="replying"{{if not .ReplyTo}} hidden{{end}}>Replying to <span class="at" id="replying-to">{{if .ReplyTo}}@{{.ReplyTo.AuthorHandle}}{{end}}</span> · <a href="/t/{{.T.ID}}#reply" id="reply-cancel">reply to the post instead</a></p>
+  {{if .Error}}<p class="problem" role="alert">{{.Error}}</p>{{end}}
+  <label for="reply-body" class="label">Your reply</label>
+  <textarea id="reply-body" name="body" rows="5" required data-mention data-thread="{{.T.ID}}" placeholder="Plain text. ``` fences make code blocks. @ names someone.">{{.Draft}}</textarea>
+  <div class="actions"><button class="btn primary">post reply</button></div>
+</form>
+</div>
+<aside class="rail">
+  <h2 class="label">In this post</h2>
+  <ul class="plain" id="in-post" data-live="thread:{{.T.ID}}">
+  {{range .People}}<li><a class="at" href="/u/{{.Handle}}">@{{.Handle}}</a> <span class="dim">{{.Helps}}</span></li>{{end}}
+  </ul>
+  <p class="dim">Replies stay open. Answering a week later is normal here.</p>
+</aside>
+</div>
+{{end}}{{end}}

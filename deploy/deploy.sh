@@ -41,7 +41,7 @@ sudo systemctl daemon-reload
 sudo systemctl enable forge-bbs >/dev/null 2>&1
 if [ "$fresh" = 1 ]; then
   echo "installed a new /etc/forge-bbs.env from the example."
-  echo "fill in FORGE_BBS_PROXY_TOKEN (see deploy/RUNBOOK.md), then: sudo systemctl restart forge-bbs"
+  echo "fill in FORGE_BBS_SSH_CA or FORGE_BBS_PROXY_TOKEN (see deploy/RUNBOOK.md), then: sudo systemctl restart forge-bbs"
   exit 0
 fi
 sudo systemctl restart forge-bbs

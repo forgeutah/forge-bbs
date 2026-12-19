@@ -7,6 +7,7 @@ import (
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/forgeutah/forge-bbs/internal/forum"
 	"github.com/forgeutah/forge-bbs/internal/store"
 )
 
@@ -23,43 +24,14 @@ type peopleView struct {
 	mentors int
 }
 
-// tags splits a comma-separated skill list.
-func tags(s string) []string {
-	var out []string
-	for _, t := range strings.Split(s, ",") {
-		if t = strings.TrimSpace(t); t != "" {
-			out = append(out, t)
-		}
-	}
-	return out
-}
+func tags(s string) []string { return forum.Tags(s) }
 
 func (p *peopleView) countHelpers(me *store.Member) {
 	p.helpers, p.mentors = 0, 0
-	learning := tags(me.Learning)
-	if p.filter.Value() != "" || len(learning) == 0 {
+	if p.filter.Value() != "" {
 		return
 	}
-	for _, m := range p.list {
-		if m.ID == me.ID {
-			continue
-		}
-		helps := tags(m.Helps)
-		match := false
-		for _, want := range learning {
-			for _, have := range helps {
-				if want == have {
-					match = true
-				}
-			}
-		}
-		if match {
-			p.helpers++
-			if m.OpenMentor {
-				p.mentors++
-			}
-		}
-	}
+	p.helpers, p.mentors = forum.Helpers(me, p.list)
 }
 
 func (p *peopleView) init() {
@@ -136,19 +108,7 @@ func (p *peopleView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-func openTo(m *store.Member) string {
-	var parts []string
-	if m.OpenMentor {
-		parts = append(parts, "mentor")
-	}
-	if m.OpenPair {
-		parts = append(parts, "pair")
-	}
-	if m.OpenTalk {
-		parts = append(parts, "talk")
-	}
-	return strings.Join(parts, " · ")
-}
+func openTo(m *store.Member) string { return forum.OpenTo(m) }
 
 func (p *peopleView) view(a *App) (string, []hint, string) {
 	h := a.bodyH()

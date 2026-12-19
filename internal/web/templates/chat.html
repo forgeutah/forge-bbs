@@ -1,0 +1,42 @@
+{{define "main"}}{{with .Data}}
+{{$room := .Room}}
+<div class="chat">
+  <nav class="rooms" aria-label="Rooms">
+    <h2 class="label">Everyone</h2>
+    {{range $i, $r := .Rooms}}
+    {{if eq $i 1}}<h2 class="label">Your boards</h2>{{end}}
+    <a class="side-row{{if eq $r.Key $room.Key}} here{{end}}" href="/chat/{{$r.Name}}"><span>{{$r.Label}}</span><b class="n" data-room-count="{{$r.Key}}" hidden></b></a>
+    {{end}}
+    <p class="dim small">Rooms come with boards. Nobody creates them.</p>
+  </nav>
+  <section class="room" aria-label="{{.Room.Label}}">
+    <header class="head-line room-head">
+      <h1>{{.Room.Label}}</h1>
+      <span class="dim">clears after 7 days</span>
+    </header>
+    <form method="get" action="/b/{{.Room.Board}}/new" class="pick" id="pick">
+      <input type="hidden" name="chat" value="{{.Room.Name}}">
+      <div class="msgs" id="msgs" data-live="chat:{{.Room.Key}}" data-stick tabindex="0" aria-label="Messages">
+        {{range .Msgs}}
+        <label class="msg"><input type="checkbox" name="m" value="{{.ID}}" aria-label="Select this message"><time class="dim" datetime="{{stamp .CreatedAt}}" data-clock>{{clock .CreatedAt}}</time> <a class="at" href="/u/{{.AuthorHandle}}">@{{.AuthorHandle}}</a> <span class="said">{{.Body}}</span></label>
+        {{else}}
+        <p class="empty">Quiet in here. Say hello.</p>
+        {{end}}
+      </div>
+      <p class="pick-bar" id="pick-bar"><button class="btn small">make a post in {{.Room.Board}} from the ticked messages</button> <span class="dim small">A back-and-forth worth keeping is a post.</span></p>
+    </form>
+    <form method="post" action="/chat/{{.Room.Name}}" class="say" id="say">
+      <label class="sr" for="say-body">Message {{.Room.Label}}</label>
+      <span class="flame" aria-hidden="true">›</span>
+      <input id="say-body" name="body" maxlength="2000" autocomplete="off" required autofocus data-mention data-room="{{.Room.Name}}" placeholder="say something">
+      <button class="btn primary">send</button>
+    </form>
+  </section>
+  <aside class="here" id="here" data-live="presence profile">
+    <h2 class="label">Here now · {{len .Online}}</h2>
+    <ul class="plain">
+    {{range .Online}}<li><span class="on">●</span> <a href="/u/{{.}}">{{.}}</a></li>{{end}}
+    </ul>
+  </aside>
+</div>
+{{end}}{{end}}

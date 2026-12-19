@@ -1,0 +1,40 @@
+{{define "main"}}{{with .Data}}
+<header class="head">
+  <a data-back href="/" hidden></a>
+  <div class="head-line">
+    <h1>boards</h1>
+    <span class="dim">{{len .Boards}} · you are in {{.Joined}}</span>
+  </div>
+  <p class="dim">Joined boards sit down the left and feed your feed. You can read and post on any board without joining.</p>
+  <div class="actions">
+    <form method="post" action="/read">
+      <input type="hidden" name="scope" value="all">
+      <input type="hidden" name="return" value="/boards">
+      <button class="btn">mark every board read</button>
+    </form>
+  </div>
+</header>
+<div class="scroll">
+<table class="table" id="boards" data-live="thread">
+  <thead><tr><th scope="col">Board</th><th scope="col">About</th><th scope="col" class="num">Members</th><th scope="col" class="num">New</th><th scope="col" class="num">Last</th><th scope="col"><span class="sr">Join or leave</span></th></tr></thead>
+  <tbody>
+  {{range .Boards}}
+    <tr>
+      <th scope="row"><a href="/b/{{.Slug}}"{{if .Joined}} class="strong"{{end}}>{{.Slug}}</a></th>
+      <td class="dim">{{.About}}</td>
+      <td class="num">{{.Members}}</td>
+      <td class="num">{{if .Unread}}<span class="flame">{{.Unread}}</span>{{else}}<span class="dim">·</span>{{end}}</td>
+      <td class="num dim">{{if .LastPostAt.IsZero}}·{{else}}{{ago .LastPostAt}}{{end}}</td>
+      <td>
+        <form method="post" action="/b/{{.Slug}}/join">
+          <input type="hidden" name="return" value="/boards">
+          <input type="hidden" name="joined" value="{{if .Joined}}0{{else}}1{{end}}">
+          <button class="btn small{{if .Joined}} on{{end}}" aria-label="{{if .Joined}}leave{{else}}join{{end}} {{.Slug}}">{{if .Joined}}✓ joined{{else}}join{{end}}</button>
+        </form>
+      </td>
+    </tr>
+  {{end}}
+  </tbody>
+</table>
+</div>
+{{end}}{{end}}

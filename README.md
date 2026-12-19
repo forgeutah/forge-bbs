@@ -1,11 +1,15 @@
 # forge-bbs
 
 The Forge Utah community BBS: threads, chat and people in a terminal UI you
-reach over SSH. One Go binary, one SQLite file.
+reach over SSH, and the same thing in a browser. One Go binary, one SQLite
+file.
 
 ```
 ssh bbs.forgeut.dev
 ```
+
+The browser side is built but not switched on anywhere yet: see
+[The web front end](#the-web-front-end).
 
 ## Where things stand (handoff, 2026-12-17)
 
@@ -98,6 +102,69 @@ the fallback. exe.dev cannot host it: its VMs take HTTPS only.
 Agreed way of working for the deploy: run both test suites first, and ask
 before each step that changes a server.
 
+### The web front end (added 2026-12-18, not deployed)
+
+Branch `web`. The same binary now serves the BBS to a browser, behind
+forge-proxy. See [The web front end](#the-web-front-end) below and
+[deploy/WEB.md](deploy/WEB.md) for turning it on.
+
+- Checked: `go test -race ./...` passes, including a test where a post from
+  a browser appears in an open SSH session. Every page was looked at in
+  desktop Chrome in dev mode, with chat, live updates and `@` completion
+  tried by hand.
+- Not checked: a real forge-proxy in front of it, and the narrow-screen
+  layout in a real phone browser.
+- It is off unless `FORGE_BBS_WEB_ADDR` is set, so merging the branch
+  changes nothing for SSH.
+- Decided 2026-12-18: forge-forum is expected to be retired if this goes
+  well. Nothing moves forge-forum's threads over, and three things it does
+  are not here: announcing new threads in Slack, a Slack message when
+  someone replies to you, and "Move to forum" from a Slack thread.
+
+### The move to an exe.dev VM (decided 2026-12-18, switched 2026-12-19)
+
+forge-bbs moved from Fly.io to an exe.dev VM. forge-proxy has the public
+address and is in front of both doors: it serves the web front end, and its
+SSH bastion carries SSH. Tailscale connects the two. One name
+(`bbs.forgeut.dev`) is meant to work for both.
+
+This reverses an earlier decision (members SSH straight to the BBS, no
+identity in certificates). Behind the bastion a member's own key never
+reaches forge-bbs, so the certificate is the only thing that can say who
+they are. forge-bbs has that mode now: see
+[Behind forge-proxy's SSH bastion](#behind-forge-proxys-ssh-bastion). The
+direct mode is still in the code and is what the old Fly app used.
+
+Where it stands (2026-12-19, 01:10 UTC): **the switch has happened.**
+`bbs.forgeut.dev` points at forge-proxy on Fly, whose port 22 forwards to
+the VM. `ssh bbs.forgeut.dev` was tried end to end and signs a member in on
+the VM.
+
+- The VM is `forge-bbs.exe.xyz`, on the tailnet as `forge-bbs` tagged
+  `tag:iap-client`, running in bastion mode with the web front end on.
+- The data was copied with `deploy/migrate-from-fly.sh` at 00:57 UTC. The
+  old database was compared afterwards and had nothing newer: no post, chat
+  message or member was left behind.
+- Identity lookups go to `https://auth.forgeut.dev`, because the tailnet
+  ACL does not let the VM reach the proxy's HTTP port.
+- This repository no longer deploys on merge. Use `deploy/deploy.sh`.
+
+Still to do:
+
+- **The web side on forge-proxy:** an `UPSTREAMS` entry
+  `bbs.forgeut.dev=http://forge-bbs:8080` and a certificate for
+  `bbs.forgeut.dev` on the proxy's Fly app. Until then
+  `https://bbs.forgeut.dev` does not answer.
+- **The old Fly app `forge-bbs`** is still running at its own address,
+  with the old database on its volume. Stop it, so that nobody with a stale
+  DNS answer posts into a database nobody reads, and delete it once the VM
+  has proved itself. Then `Dockerfile`, `fly.toml`, deploy/FLY.md and
+  `deploy/migrate-from-fly.sh` can go.
+- **Tailscale ACL:** only forge-proxy's tag should reach ports 23234 and
+  8080 on `forge-bbs`.
+- **Tell members about the host key.** They now see forge-proxy's, so an
+  ssh client that connected before warns that the host changed, once.
+
 ### Decisions already made
 
 - It is a BBS: **boards** hold **threads**. No "spaces". Cohorts are wanted
@@ -122,7 +189,8 @@ before each step that changes a server.
 - Releasing the forge-proxy change (above), and a GitHub repo for
   forge-bbs.
 - Should forge-proxy's own SSH ports get the same timeout and bans?
-- Should forge-bbs and forge-forum share threads?
+- ~~Should forge-bbs and forge-forum share threads?~~ No: forge-forum is
+  expected to go (see the web front end, above).
 - Bans are in memory and per address. Good enough, or should they persist?
 - Placeholders in the designs that nobody has decided: direct messages,
   five co-signers to propose a board, four people to start a cohort.
@@ -153,6 +221,14 @@ Palette, as in `internal/tui/styles.go`: backgrounds `#0B0E13`, `#11151C`,
 - Bubble Tea, Lip Gloss, Bubbles and Wish are all **v2**, imported from
   `charm.land/…/v2`. `View()` returns `tea.View`, keys arrive as
   `tea.KeyPressMsg`. The module needs Go 1.26.
+- What both front ends must agree on lives in `internal/forum`: the reading
+  order of a thread, how notifications group, who an `@` offers first, and
+  the short wordings. Change it there, not in `internal/tui` or
+  `internal/web`.
+- The web pages work without JavaScript. `internal/web/static/app.js` only
+  adds live updates, sending chat without a reload and `@` completion. It
+  keeps a page current by fetching the same address again and swapping in
+  the parts marked `data-live`, so there are no separate fragment routes.
 - SSH does not forward `COLORTERM`, so the server forces true color
   (`FORGE_BBS_COLORS=auto` turns that off). Without it the palette is
   downsampled to 256 colors and looks wrong.
@@ -220,6 +296,11 @@ ssh -p 23234 clint@localhost
 ssh -p 23234 jake@localhost      # a second member, to see chat update live
 ```
 
+Dev mode also serves the web front end at <http://127.0.0.1:23280>. You are
+`dev` until you open `/dev/as/clint`, which makes that browser the same
+member as `ssh clint@localhost`. A second browser profile at `/dev/as/jake`
+is a second member.
+
 Add `-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null` if you wipe
 `data/` often; the host key is generated on first start and lives there.
 
@@ -256,6 +337,35 @@ Things worth knowing:
 `internal/identity` is the client for the proxy's API, and
 `internal/tui/gate.go` is the link screen.
 
+### Behind forge-proxy's SSH bastion
+
+Set `FORGE_BBS_SSH_CA` to forge-proxy's SSH CA public key and members SSH
+to forge-proxy instead. Its bastion checks their key, links a new one, and
+then opens its own connection to forge-bbs with a two-minute certificate
+signed by that CA. forge-proxy's README, "Applications behind the bastion",
+is the other half of this.
+
+- forge-bbs accepts only a user certificate that CA signed, inside its
+  validity window, whose one principal is the SSH username. A member's own
+  key, a certificate from anyone else and a password are all refused.
+- The certificate's `forge-fingerprint@forgeut.dev` extension holds the
+  fingerprint of the key the member signed in to the proxy with. forge-bbs
+  asks forge-proxy who that key belongs to, exactly as it does for a key
+  that connects directly, so `FORGE_BBS_PROXY_URL` and
+  `FORGE_BBS_PROXY_TOKEN` are still required.
+- The link screen, the sign-in timeout and the bans below are not used:
+  every connection comes from forge-proxy, which has done all of that
+  already. `FORGE_BBS_PROXY_PROTOCOL` must be off.
+- When forge-bbs is stopping it ends each session with exit status 75. The
+  bastion's `reconnect` option reads that as "bring them back", and members
+  stay connected across a restart. Quitting ends with 0.
+- The host key members see is forge-proxy's. forge-bbs still has its own,
+  which forge-proxy checks against its `known_hosts`.
+- The SSH port must be reachable by forge-proxy only (Tailscale ACL).
+
+`internal/identity/bastion.go` is the check, and the end-to-end tests in
+`cmd/forge-bbs/bastion_test.go` cover each thing that must be refused.
+
 ### Limits on the public door
 
 Anyone on the internet can reach the SSH port, so three limits apply before
@@ -285,10 +395,42 @@ a PROXY protocol header and set `FORGE_BBS_PROXY_PROTOCOL=1`, or set
 Name, email and roles are owned by forge-proxy. Handle, skills and the "open
 to" switches are owned by the member and edited in the app.
 
+## The web front end
+
+The same boards, posts, chat and people in a browser, served by the same
+process over the same database and the same live events. What one member
+does in a browser shows up in another member's terminal at once.
+
+- **Sign-in is forge-proxy's.** The front end sits behind forge-proxy and
+  trusts its `X-Forge-*` headers once the shared proxy secret checks out.
+  Anything else gets a bare 401. It has no login page and no sessions.
+- **One member, two doors.** forge-proxy's user id is what an SSH key
+  resolves to and what the headers carry, so it is the same member row
+  either way: same handle, boards and unread marks.
+- **Reached over the tailnet.** forge-proxy has the public address and
+  forwards to the BBS across the Forge tailnet, as it does for the other
+  apps behind it.
+- **What is there:** your feed, notifications, every board, posts with
+  nested replies, helpful marks and accepted answers, chat with "make a
+  post from these messages", people and profiles, `@` completion, and live
+  updates. Each post has an address (`/t/12`), which the terminal cannot
+  give you.
+- **The terminal's keys work.** `j`/`k` move a cursor, `enter` opens,
+  `1 2 3` switch tabs, `r`, `R`, `+`, `a`, `n`, `b`, `m`, `M`, `h`/`l`,
+  `v` then `t`, `/`, `e` and `?` do what they do over SSH, and the bottom
+  line lists the keys for the screen you are on. Two are missing because
+  browsers keep them: `ctrl+n`/`ctrl+p` for the next room (use `esc`, then
+  `j`/`k`) and `ctrl+t` for a new post's kind. `esc` leaves a text box
+  without discarding what is in it.
+- **What is not:** the login animation, and folding deep replies.
+
+[deploy/WEB.md](deploy/WEB.md) is how to turn it on.
+
 ## Deploy
 
-See [deploy/FLY.md](deploy/FLY.md) for Fly.io, which is where it is meant
-to run. [deploy/RUNBOOK.md](deploy/RUNBOOK.md) covers a plain VM instead.
+See [deploy/FLY.md](deploy/FLY.md) for Fly.io, which is where it runs
+today, and [deploy/WEB.md](deploy/WEB.md) to turn the web front end on.
+The move planned in the handoff section above uses RUNBOOK.md instead. [deploy/RUNBOOK.md](deploy/RUNBOOK.md) covers a plain VM instead.
 Either way it needs a forge-proxy release with the SSH service API
 (`SSH_SERVICE_TOKENS`).
 
@@ -298,6 +440,7 @@ Either way it needs a forge-proxy release with the SSH service API
 | --- | --- | --- |
 | `FORGE_BBS_ADDR` | `127.0.0.1:23234` | Listen address. |
 | `FORGE_BBS_DATA_DIR` | `data` | Holds `bbs.db` and the SSH host key. Keep it on a persistent disk. |
+| `FORGE_BBS_SSH_CA` | | forge-proxy's SSH CA public key (`ssh-ed25519 AAAA…`), logged by the proxy at start as `ssh_ca_public_key`. Setting it puts forge-bbs behind the proxy's SSH bastion. Two keys separated by a comma are both trusted, for rotating the CA. |
 | `FORGE_BBS_PROXY_URL` | | How to reach forge-proxy, for example `http://forge-proxy:8080` over the tailnet. Required unless dev mode is on. |
 | `FORGE_BBS_PROXY_HOST` | | Sent as the Host header. Set it to forge-proxy's `AUTH_HOST` when the URL is a tailnet address. |
 | `FORGE_BBS_PROXY_TOKEN` | | This service's token from forge-proxy's `SSH_SERVICE_TOKENS`. Required unless dev mode is on. |
@@ -307,18 +450,26 @@ Either way it needs a forge-proxy release with the SSH service API
 | `FORGE_BBS_PROXY_PROTOCOL` | | `1` reads the client's address from a PROXY protocol header. Only behind a forwarder that sends one, and only if nothing else can reach the port: anyone who can connect directly could claim any address. |
 | `FORGE_BBS_COLORS` | | Full 24-bit color is sent to every client. Set to `auto` to let the server guess per client instead; over SSH that guess is usually 256 colors, which muddies the palette. |
 | `FORGE_BBS_INTRO` | | The login animation plays when a member connects, if their terminal is at least 79 by 17. Set to `off` to turn it off for everyone. Each member can turn it off for themselves in their profile. |
-| `FORGE_BBS_DEV` | | `1` turns authentication off and uses the SSH username as the identity. Refuses to start if the proxy settings are also set. |
+| `FORGE_BBS_DEV` | | `1` turns authentication off and uses the SSH username as the identity. Refuses to start if the proxy settings are also set. Also serves the web front end on `127.0.0.1:23280`. |
+
+The web front end has its own settings, all unset by default, which leaves
+it off: `FORGE_BBS_WEB_ADDR`, `FORGE_BBS_PROXY_SECRET`,
+`FORGE_BBS_SLACK_TEAM_ID`, `FORGE_BBS_WEB_URL`, `FORGE_BBS_AUTH_URL` and
+`FORGE_BBS_SSH_HOST`. They are
+described in [deploy/WEB.md](deploy/WEB.md#settings).
 
 ## Layout
 
 ```
-cmd/forge-bbs       server wiring, config, the end-to-end SSH tests
+cmd/forge-bbs       server wiring, config, the end-to-end tests
 internal/identity   client for forge-proxy's SSH service API, dev identities
 internal/store      SQLite schema and queries
 internal/guard      failed-attempt counting and address bans
 internal/hub        live events and who is online
+internal/forum      what both front ends share: thread order, notification grouping, wordings
 internal/tui        the Bubble Tea program: sign-in link, threads, chat, people
-deploy              Fly.io guide; systemd unit, env example, script and runbook for a VM
+internal/web        the browser front end: proxy sign-in, pages, live events
+deploy              Fly.io guide, web front end guide; systemd unit, env example, script and runbook for a VM
 ```
 
 Boards are seeded on first start from the list at the top of
@@ -333,3 +484,5 @@ go test -race ./...
 `cmd/forge-bbs` starts a real server on a random port, with a stand-in for
 forge-proxy's API, and connects to it with an SSH client: a new key that gets
 the link and then signs in, linked keys, and each thing that must be refused.
+`internal/web` sends requests shaped like forge-proxy's and checks the pages,
+what is refused, and the live event stream.
