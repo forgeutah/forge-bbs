@@ -28,7 +28,7 @@
     <form method="post" action="/chat/{{.Room.Name}}" class="say" id="say">
       <label class="sr" for="say-body">Message {{.Room.Label}}</label>
       <span class="flame" aria-hidden="true">›</span>
-      <input id="say-body" name="body" maxlength="2000" autocomplete="off" required autofocus data-mention data-room="{{.Room.Name}}" placeholder="say something">
+      <input id="say-body" name="body" maxlength="2000" autocomplete="off" required data-mention data-room="{{.Room.Name}}" placeholder="say something">
       <button class="btn primary">send</button>
     </form>
   </section>

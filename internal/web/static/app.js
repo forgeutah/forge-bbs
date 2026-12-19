@@ -153,6 +153,9 @@
   var msgs = document.getElementById("msgs");
   if (msgs) msgs.scrollTop = msgs.scrollHeight;
 
+  // The input does not take the keyboard when a room opens, so 1 2 3 and
+  // j k still work there. Enter puts the cursor in it and esc takes it out.
+
   var say = document.getElementById("say");
   if (say) {
     say.addEventListener("submit", function (ev) {
