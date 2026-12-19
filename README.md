@@ -135,7 +135,12 @@ they are. forge-bbs has that mode now: see
 [Behind forge-proxy's SSH bastion](#behind-forge-proxys-ssh-bastion). The
 direct mode is still there and is what the Fly deployment uses.
 
-What the move needs, none of it done:
+Done so far (2026-12-19): the VM `forge-bbs.exe.xyz` exists, is on the
+tailnet as `forge-bbs` tagged `tag:iap-client`, and runs this branch in
+bastion mode with the web front end on. forge-proxy on the tailnet can reach
+both of its ports. Nothing points members at it yet.
+
+What the move still needs:
 
 - **On forge-proxy:** a release with "applications behind the bastion"
   (its branch `feat/ssh-bastion-reconnect`), an `SSH_UPSTREAMS` entry
@@ -145,9 +150,10 @@ What the move needs, none of it done:
   will warn that the host changed. Say so before the switch.
 - **On the VM:** deploy/RUNBOOK.md, with `FORGE_BBS_SSH_CA` set beside the
   `FORGE_BBS_PROXY_*` settings, then deploy/WEB.md.
-- **Bring the data across**: `bbs.db` (with its `-wal` and `-shm` files,
-  copied while the BBS is stopped) from the Fly volume to
-  `/var/lib/forge-bbs`.
+- **Bring the data across** with `deploy/migrate-from-fly.sh`, at the
+  moment members stop reaching the Fly BBS. It was rehearsed on 2026-12-19
+  (14 members, 15 posts, 29 replies), so the VM holds a copy that is going
+  stale; run it again at the switch.
 - **`.github/workflows/deploy.yml` deploys to Fly on every merge to
   `main`.** Replace or remove it at the move, with `Dockerfile`, `fly.toml`
   and deploy/FLY.md.
