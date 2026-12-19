@@ -422,6 +422,15 @@ does in a browser shows up in another member's terminal at once.
   browsers keep them: `ctrl+n`/`ctrl+p` for the next room (use `esc`, then
   `j`/`k`) and `ctrl+t` for a new post's kind. `esc` leaves a text box
   without discarding what is in it.
+- **A command line, two ways.** `:` opens one along the bottom, as in vim:
+  `:w` saves what you are writing, `:q` goes back (and refuses if that
+  would lose something typed, until you say `:q!`), `:b go` opens a board,
+  `:bn`/`:bp` step through boards or chat rooms, `:chat lobby`,
+  `:people rust`, `:12` and `:$` move the cursor. It lists what fits as
+  you type and `tab` completes. `ctrl+k` (`cmd+k` on a Mac) opens the same
+  commands as a list to search by what they are called. Both offer only
+  what the screen you are on can do. `ctrl+enter` or `cmd+enter` saves
+  from inside a text box.
 - **What is not:** the login animation, and folding deep replies.
 
 [deploy/WEB.md](deploy/WEB.md) is how to turn it on.
