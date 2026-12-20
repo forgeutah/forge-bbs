@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- What shows before Compose draws: the BBS's background, so the app
+         does not flash white as it opens. The rest is in Theme.kt. -->
+    <style name="Theme.ForgeBBS" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/background</item>
+        <item name="android:statusBarColor">@color/background</item>
+        <item name="android:navigationBarColor">@color/background</item>
+    </style>
+    <color name="background">#0B0E13</color>
+    <color name="ember">#F26B7A</color>
+</resources>
