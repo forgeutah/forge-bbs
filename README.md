@@ -477,9 +477,23 @@ internal/guard      failed-attempt counting and address bans
 internal/hub        live events and who is online
 internal/forum      what both front ends share: thread order, notification grouping, wordings
 internal/tui        the Bubble Tea program: sign-in link, threads, chat, people
-internal/web        the browser front end: proxy sign-in, pages, live events
+internal/web        the browser front end: proxy sign-in, pages, live events; and the JSON API the mobile apps use
 deploy              Fly.io guide, web front end guide; systemd unit, env example, script and runbook for a VM
+mobile              the iOS and Android apps: a Rust core, a Swift and a Kotlin wrapper, the screens
 ```
+
+## The mobile apps
+
+[mobile/](mobile/README.md) holds an iOS app and an Android app over one
+client written in Rust. They talk to a JSON API at `/api/v1`, served by the
+web front end behind the same sign-in: `internal/web/api.go` is the
+addresses and `internal/web/api_wire.go` the shapes. The API says what the
+pages say, already worked out by `internal/forum`, so nothing about
+ordering or wording is decided on a phone.
+
+Written 2026-12-20 and not yet run on a phone or deployed.
+[mobile/README.md](mobile/README.md) says exactly what has and has not been
+checked, and what is undecided about signing in.
 
 Boards are seeded on first start from the list at the top of
 `internal/store/store.go`.

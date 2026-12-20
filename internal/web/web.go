@@ -118,6 +118,7 @@ func (s *Server) Handler() http.Handler {
 	member.HandleFunc("POST /welcome/skip", s.skipWelcome)
 	member.HandleFunc("GET /handles", s.handles)
 	member.HandleFunc("GET /events", s.events)
+	s.apiRoutes(member)
 	member.HandleFunc("/", s.notFound)
 
 	static, _ := fs.Sub(staticFS, "static")

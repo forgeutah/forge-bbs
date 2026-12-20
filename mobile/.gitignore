@@ -1,0 +1,24 @@
+# Build output. Everything here is made by the scripts in scripts/.
+
+# Rust
+/target/
+
+# iOS: the compiled core, the Swift generated over it, and Xcode's files
+/ios/Frameworks/
+/ios/Sources/ForgeBBSCore/*.swift
+/ios/.build/
+/ios/.swiftpm/
+/ios/App/*.xcodeproj/
+/ios/App/Info.plist
+xcuserdata/
+.DS_Store
+
+# Android: the compiled core, the Kotlin generated over it, and Gradle's files
+/android/core/src/main/jniLibs/
+/android/core/src/main/kotlin-generated/
+/android/.gradle/
+/android/local.properties
+/android/.kotlin/
+/android/**/build/
+/android/.idea/
+*.iml
