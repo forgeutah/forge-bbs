@@ -254,14 +254,20 @@ func (t *threadsView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-func (t *threadsView) moveBoard(a *App, d int) {
+// sideAt is where the left column's cursor is, and how many stops it has.
+func (t *threadsView) sideAt() (at, n int) {
 	stops := t.sideStops()
-	at := 0
 	for i, s := range stops {
 		if s.mode == t.mode && (s.mode != viewBoard || s.bi == t.bi) {
 			at = i
 		}
 	}
+	return at, len(stops)
+}
+
+func (t *threadsView) moveBoard(a *App, d int) {
+	stops := t.sideStops()
+	at, _ := t.sideAt()
 	next := stops[clamp(at+d, 0, len(stops)-1)]
 	if next == stops[at] {
 		return
