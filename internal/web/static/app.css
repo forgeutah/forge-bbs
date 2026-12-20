@@ -338,6 +338,43 @@ main:has(.chat) { padding: 0; display: flex; min-height: 0; }
 .help-screen dd { margin: 0; }
 .help-screen .label { grid-column: 1 / -1; margin-top: 1rem; }
 
+/* The command line. ctrl+k opens it in the middle of the page as a list to
+   search; ":" opens it along the bottom, where vim has it, with what fits
+   listed above it. */
+.cmd {
+  position: fixed; inset: 0; z-index: 30;
+  display: flex; justify-content: center; align-items: flex-start;
+  padding: 12vh 1rem 0; background: rgba(7, 9, 12, 0.7);
+}
+.cmd-box {
+  display: flex; flex-direction: column;
+  width: 100%; max-width: 42rem; max-height: 70vh;
+  background: var(--ink-2); border: 1px solid var(--line-2);
+}
+.cmd-line { display: flex; align-items: baseline; gap: 0.6rem; padding: 0.5rem 0.8rem; }
+.cmd-prompt { color: var(--ember); font-weight: 700; }
+.cmd-line input, .cmd-line input:focus {
+  flex: 1; min-width: 0; padding: 0; border: 0; outline: 0;
+  background: none; color: var(--white); font: inherit;
+}
+.cmd-list { list-style: none; margin: 0; padding: 0.25rem 0; overflow-y: auto; border-top: 1px solid var(--line-2); }
+.cmd-list li { display: flex; gap: 1rem; padding: 0.2rem 0.8rem; cursor: pointer; }
+.cmd-list li[aria-selected="true"] { background: var(--ink-3); color: var(--white); box-shadow: inset 3px 0 var(--ember); }
+.cmd-list li[aria-selected="true"] .cmd-t { font-weight: 700; }
+.cmd-t { flex: 1; min-width: 0; }
+.cmd-x { color: var(--cyan); }
+.cmd-list b { color: var(--dim); font-weight: 400; min-width: 6.5rem; text-align: right; }
+.cmd-list .cmd-none { color: var(--dim); cursor: default; }
+
+.cmd.ex { align-items: flex-end; padding: 0; background: none; pointer-events: none; }
+.cmd.ex .cmd-box {
+  flex-direction: column-reverse; max-width: none; max-height: 50vh;
+  border-width: 1px 0 0; background: var(--ink-0); pointer-events: auto;
+}
+.cmd.ex .cmd-list { border-top: 0; border-bottom: 1px solid var(--line-2); }
+.cmd.ex .cmd-x { order: -1; flex: 0 0 22rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 46rem) { .cmd-list b { display: none; } }
+
 /* Key hints are for a keyboard. A phone does not get them. */
 @media (pointer: coarse) { .keys { display: none; } }
 
