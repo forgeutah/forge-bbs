@@ -1,7 +1,7 @@
 # Forge BBS runbook
 
-How to run forge-bbs on a plain VM and connect it to forge-proxy. For Fly.io,
-which is where it is meant to run, see [FLY.md](FLY.md).
+How to run forge-bbs on a plain VM and connect it to forge-proxy. This is
+how it runs today, on `forge-bbs.exe.xyz`.
 
 forge-bbs is one Go binary under systemd. It keeps its database and SSH host
 key in `/var/lib/forge-bbs` and reads its settings from `/etc/forge-bbs.env`.
@@ -10,7 +10,8 @@ each SSH key belongs to.
 
 ## Deploy or upgrade the binary
 
-From a checkout, with Go installed:
+A merge to `main` does this by itself (`.github/workflows/deploy.yml`). By
+hand, from a checkout, with Go installed:
 
 ```sh
 BBS_SSH="ssh forge-bbs.exe.xyz" deploy/deploy.sh

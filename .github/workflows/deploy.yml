@@ -1,10 +1,11 @@
-# Tests every pull request and every push to main.
+# Tests every pull request and every push to main, and deploys main to the
+# VM once its tests pass.
 #
-# It no longer deploys. The BBS moved from Fly.io to a VM on 2026-12-19, and
-# a merge must not bring the old Fly app back to life. Deploy to the VM from
-# a checkout with deploy/deploy.sh (see deploy/RUNBOOK.md).
+# The deploy is deploy/deploy.sh, the same script a person runs from a
+# checkout (see deploy/RUNBOOK.md). It restarts the BBS: forge-proxy's
+# bastion brings members' SSH sessions back by itself.
 
-name: test
+name: test and deploy
 
 on:
   push:
@@ -24,3 +25,38 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test -race ./...
+
+  deploy:
+    # Only main, only after its tests, and never for a pull request: a pull
+    # request must not be able to reach the key.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: test
+    runs-on: ubuntu-latest
+    # One deploy at a time, in order. A deploy that has started is left to
+    # finish rather than cut off half way through installing.
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    env:
+      BBS_HOST: forge-bbs.exe.xyz
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Set up the deploy key
+        # BBS_DEPLOY_KEY is an SSH key that exe.dev lets into this one VM
+        # and nothing else. deploy/known_hosts pins who answers, so the key
+        # is only ever offered to exe.dev.
+        env:
+          BBS_DEPLOY_KEY: ${{ secrets.BBS_DEPLOY_KEY }}
+        run: |
+          install -m 600 /dev/null "$RUNNER_TEMP/deploy_key"
+          printf '%s\n' "$BBS_DEPLOY_KEY" > "$RUNNER_TEMP/deploy_key"
+      - name: Deploy
+        run: |
+          export BBS_SSH="ssh -i $RUNNER_TEMP/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$GITHUB_WORKSPACE/deploy/known_hosts -o ConnectTimeout=20 $BBS_HOST"
+          deploy/deploy.sh
+      - name: Remove the deploy key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/deploy_key"

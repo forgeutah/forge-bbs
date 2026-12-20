@@ -83,7 +83,7 @@ then, on the Mac with the real dependencies (2026-12-17):
 Decided: forge-bbs runs on Fly.io. Members SSH straight to it (Fly passes
 port 22 through as raw TCP) and it asks forge-proxy, over HTTPS at
 `https://auth.forgeut.dev`, who each key belongs to. `Dockerfile`, `fly.toml`
-and [deploy/FLY.md](deploy/FLY.md) are written. Nothing is deployed.
+and deploy/FLY.md are written. Nothing is deployed.
 
 What has been checked: the image builds for linux/amd64 and the container
 was run locally in dev mode (it starts, takes an SSH session, writes to its
@@ -147,7 +147,8 @@ the VM.
   message or member was left behind.
 - Identity lookups go to `https://auth.forgeut.dev`, because the tailnet
   ACL does not let the VM reach the proxy's HTTP port.
-- This repository no longer deploys on merge. Use `deploy/deploy.sh`.
+- Since 2026-12-20 a merge to `main` deploys to the VM, once its tests
+  pass: see [Deploy](#deploy). `deploy/deploy.sh` still works by hand.
 
 Still to do:
 
@@ -155,11 +156,11 @@ Still to do:
   `bbs.forgeut.dev=http://forge-bbs:8080` and a certificate for
   `bbs.forgeut.dev` on the proxy's Fly app. Until then
   `https://bbs.forgeut.dev` does not answer.
-- **The old Fly app `forge-bbs`** is still running at its own address,
-  with the old database on its volume. Stop it, so that nobody with a stale
-  DNS answer posts into a database nobody reads, and delete it once the VM
-  has proved itself. Then `Dockerfile`, `fly.toml`, deploy/FLY.md and
-  `deploy/migrate-from-fly.sh` can go.
+- ~~**The old Fly app `forge-bbs`.**~~ Destroyed 2026-12-20, with its
+  volume. Its database was copied off first and had nothing written after
+  the move: the newest post, chat message and member were all from before
+  00:57 UTC on the 19th. `Dockerfile`, `fly.toml`, deploy/FLY.md and
+  `deploy/migrate-from-fly.sh` went with it; they are in the history.
 - **Tailscale ACL:** only forge-proxy's tag should reach ports 23234 and
   8080 on `forge-bbs`.
 - **Tell members about the host key.** They now see forge-proxy's, so an
@@ -437,11 +438,24 @@ does in a browser shows up in another member's terminal at once.
 
 ## Deploy
 
-See [deploy/FLY.md](deploy/FLY.md) for Fly.io, which is where it runs
-today, and [deploy/WEB.md](deploy/WEB.md) to turn the web front end on.
-The move planned in the handoff section above uses RUNBOOK.md instead. [deploy/RUNBOOK.md](deploy/RUNBOOK.md) covers a plain VM instead.
-Either way it needs a forge-proxy release with the SSH service API
-(`SSH_SERVICE_TOKENS`).
+It runs on an exe.dev VM, `forge-bbs.exe.xyz`, behind forge-proxy.
+
+**A merge to `main` deploys it.** `.github/workflows/deploy.yml` runs the
+tests and then `deploy/deploy.sh`, which builds the binary, installs it on
+the VM and restarts the service. The restart ends every SSH session with
+exit status 75 and forge-proxy's bastion brings members back. A deploy that
+fails to start shows the service's last log lines in the workflow run.
+
+The workflow reaches the VM with the `BBS_DEPLOY_KEY` secret, an SSH key
+registered at exe.dev for that one VM (`ssh exe.dev ssh-key list` shows it,
+labelled `github-actions-deploy`). To rotate it: make a new key, add it with
+`ssh exe.dev ssh-key add --vm=forge-bbs`, set the secret, remove the old
+one. `deploy/known_hosts` is the host key the workflow expects from
+exe.dev; if exe.dev changes it, the deploy stops until that file is
+updated.
+
+[deploy/RUNBOOK.md](deploy/RUNBOOK.md) is how the VM was set up and how to
+deploy by hand, and [deploy/WEB.md](deploy/WEB.md) is the web front end.
 
 ## Configuration
 
@@ -478,7 +492,7 @@ internal/hub        live events and who is online
 internal/forum      what both front ends share: thread order, notification grouping, wordings
 internal/tui        the Bubble Tea program: sign-in link, threads, chat, people
 internal/web        the browser front end: proxy sign-in, pages, live events; and the JSON API the mobile apps use
-deploy              Fly.io guide, web front end guide; systemd unit, env example, script and runbook for a VM
+deploy              runbook and web front end guide; systemd unit, env example, the deploy script
 mobile              the iOS and Android apps: a Rust core, a Swift and a Kotlin wrapper, the screens
 ```
 
