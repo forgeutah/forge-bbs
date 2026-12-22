@@ -305,7 +305,12 @@ is a second member.
 Add `-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null` if you wipe
 `data/` often; the host key is generated on first start and lives there.
 
-Press `?` inside the app for the keys.
+Press `?` inside the app for the keys. `:` opens a command line along the
+bottom, as in vim (`:w`, `:q`, `:b go`, `:chat lobby`, `:12`), and `ctrl+k`
+opens the same commands as a list to search. In a text box `:` is a letter,
+so there `ctrl+k` is the way in, and `:` typed into the empty search turns
+it into the command line. `cmd+k` is the browser's only: a terminal keeps
+`cmd` keys for itself.
 
 ## How sign-in works
 
@@ -430,7 +435,8 @@ does in a browser shows up in another member's terminal at once.
   `:people rust`, `:12` and `:$` move the cursor. It lists what fits as
   you type and `tab` completes. `ctrl+k` (`cmd+k` on a Mac) opens the same
   commands as a list to search by what they are called. Both offer only
-  what the screen you are on can do. `ctrl+enter` or `cmd+enter` saves
+  what the screen you are on can do. The terminal has both too, with
+  `ctrl+k` on every platform. `ctrl+enter` or `cmd+enter` saves
   from inside a text box.
 - **What is not:** the login animation, and folding deep replies.
 

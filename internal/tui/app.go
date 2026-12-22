@@ -43,6 +43,9 @@ type App struct {
 	intro   *intro
 	profile *profileForm
 	compose *composer
+	// line, while set, is the command line (":" or ctrl+k). It has the
+	// keyboard, and is drawn over whatever screen it was opened from.
+	line *cmdLine
 
 	threads threadsView
 	chat    chatView
@@ -107,6 +110,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 	case hub.Event:
 		a.onEvent(msg)
+		a.refreshLine()
 		return a, nil
 	case introTickMsg:
 		if a.intro == nil {
@@ -128,6 +132,15 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 		a.flash = ""
+		if a.line != nil {
+			return a, a.lineKey(msg)
+		}
+		if msg.String() == "ctrl+k" {
+			// From anywhere, a text box included. ":" is the other way in,
+			// further down, where no text box has the keyboard.
+			a.help = false
+			return a, a.openLine(false, "")
+		}
 		switch {
 		case a.profile != nil:
 			return a, a.profile.update(a, msg)
@@ -145,6 +158,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, a.people.updateFilter(a, msg)
 		}
 		switch msg.String() {
+		case ":":
+			return a, a.openLine(true, "")
 		case "?":
 			a.help = true
 			return a, nil
@@ -172,6 +187,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	default:
 		// Cursor blink and paste messages for whichever input is live.
+		if a.line != nil {
+			var cmd tea.Cmd
+			a.line.input, cmd = a.line.input.Update(msg)
+			a.refreshLine()
+			return a, cmd
+		}
 		switch {
 		case a.profile != nil:
 			return a, a.profile.passthrough(msg)
@@ -241,13 +262,28 @@ func (a *App) View() tea.View {
 	default:
 		body, hints, where = a.people.view(a)
 	}
-	lines := strings.Split(body, "\n")
+	lines := column(strings.Split(body, "\n"), a.w, a.bodyH())
+	small := a.w < 60 || a.h < 12
+	bottom := ""
+	switch {
+	case small:
+	case a.line != nil:
+		lines, bottom = a.overlay(lines)
+		hints = a.line.hints()
+	case !a.help:
+		hints = a.withLineHint(hints)
+	}
 	out := make([]string, 0, a.h)
 	out = append(out, a.topBar(), paint(strings.Repeat(" ", a.w))) // one row of air under the menu
-	for _, l := range column(lines, a.w, a.bodyH()) {
+	for _, l := range lines {
 		out = append(out, paint(l))
 	}
-	out = append(out, a.statusBar(hints, where))
+	if bottom != "" {
+		// The command line takes the status bar's row, as in vim.
+		out = append(out, paint(bottom))
+	} else {
+		out = append(out, a.statusBar(hints, where))
+	}
 	v := tea.NewView(strings.Join(out, "\n"))
 	v.AltScreen = true
 	// Ask the terminal for the Forge ground too, so resizes and margins
@@ -317,6 +353,8 @@ func (a *App) helpView() (string, []hint, string) {
 		{"j / k", "move down and up (arrow keys work too)"},
 		{"enter", "open the selected board, post or person"},
 		{"q or esc", "go back; q on a top-level screen quits"},
+		{":", "a command line, as in vim: it lists what fits as you type"},
+		{"ctrl+k", "search what this screen can do, and run it; works in a text box too"},
 		{"", ""},
 		{"posts", ""},
 		{"b", "list every board; space there joins or leaves one"},
@@ -338,6 +376,12 @@ func (a *App) helpView() (string, []hint, string) {
 		{"people", ""},
 		{"/", "filter by handle, name, or skill"},
 		{"e", "edit your profile"},
+		{"", ""},
+		{"commands", ""},
+		{":w  :q", "save what you are writing; go back (:q! leaves it unsaved)"},
+		{":b name", "open a board; :bn and :bp are the next and the one before"},
+		{":chat room", "open a chat room; :people rust filters people"},
+		{":12  :$", "put the cursor on row 12; on the last row"},
 	}
 	lines := []string{"", sStrong.Render("  forge-bbs keys"), ""}
 	for _, r := range rows {

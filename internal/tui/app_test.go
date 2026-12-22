@@ -33,6 +33,14 @@ func press(a *App, keys ...string) {
 			msg = tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}
 		case "ctrl+t":
 			msg = tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl}
+		case "ctrl+k":
+			msg = tea.KeyPressMsg{Code: 'k', Mod: tea.ModCtrl}
+		case "backspace":
+			msg = tea.KeyPressMsg{Code: tea.KeyBackspace}
+		case "down":
+			msg = tea.KeyPressMsg{Code: tea.KeyDown}
+		case "up":
+			msg = tea.KeyPressMsg{Code: tea.KeyUp}
 		default:
 			if utf8.RuneCountInString(k) == 1 {
 				r, _ := utf8.DecodeRuneInString(k)
