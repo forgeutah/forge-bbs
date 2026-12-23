@@ -442,6 +442,34 @@ does in a browser shows up in another member's terminal at once.
 
 [deploy/WEB.md](deploy/WEB.md) is how to turn it on.
 
+## Versions and releases
+
+The BBS has one version, and it is a git tag. To move every part up:
+
+```sh
+git tag v0.3.0 && git push origin v0.3.0      # on the newest commit of main
+```
+
+| Part | What the tag does |
+|---|---|
+| The server (the web front end and SSH are one binary) | Deployed again, built as `0.3.0`. It says so when it starts, and `forge-bbs version` prints it. A tag that is not on the newest commit of main is not deployed. |
+| The desktop app | A GitHub release `v0.3.0` with the macOS disk image, and the Windows and Linux installers. These are the only downloads. |
+| The mobile apps | Nothing is built or published. The next build of either app is `0.3.0`: Android asks at build time, iOS when `xcodegen` is run. |
+
+Nothing has a version number written in it. Each part asks
+[scripts/version.sh](scripts/version.sh), which reads the newest `v*` tag.
+Between tags a merge to main still deploys, as `0.3.0+4.g1a2b3c4`: four
+commits past 0.3.0.
+
+## The desktop app
+
+[desktop/](desktop/) is the web front end in a window of its own for macOS,
+Windows and Linux, with desktop notifications for replies and @mentions and
+a tray icon that keeps it running. It is a Tauri shell around
+`https://bbs.forgeut.dev`, so it has no copy of the BBS to keep in step.
+[desktop/README.md](desktop/README.md) covers running, building and
+releasing it. The builds are not signed yet.
+
 ## Deploy
 
 It runs on an exe.dev VM, `forge-bbs.exe.xyz`, behind forge-proxy.

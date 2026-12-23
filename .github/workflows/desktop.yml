@@ -1,0 +1,141 @@
+# Releases the desktop app (desktop/).
+#
+# Push a version tag and this makes a GitHub release of that name with the
+# macOS disk image attached, then adds the Windows and Linux installers:
+#
+#   git tag v0.3.0 && git push origin v0.3.0
+#
+# The same tag is the version of every part of the BBS (scripts/version.sh)
+# and deploys the server (deploy.yml). Only the desktop app has files to
+# download, so only it is built here.
+#
+# Run by hand from the Actions tab, it makes no release: the macOS disk
+# image is kept with the run, to try before tagging.
+#
+# The builds are not signed. macOS and Windows warn on first launch: see
+# desktop/README.md for what members have to do, and for adding signing.
+
+name: desktop
+
+on:
+  push:
+    tags: ["v[0-9]*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  # The release exists before anything is built, so that each build has
+  # somewhere to put its files and none of them races to create it.
+  release:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # tags too: a run by hand takes the newest one
+      - id: version
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then export FORGE_BBS_VERSION="$GITHUB_REF_NAME"; fi
+          echo "version=$(scripts/version.sh --base)" >> "$GITHUB_OUTPUT"
+      - name: Create the release
+        if: github.ref_type == 'tag'
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" \
+              --title "Forge BBS $GITHUB_REF_NAME" \
+              --notes-file desktop/RELEASE_NOTES.md
+
+  macos:
+    needs: release
+    runs-on: macos-latest
+    env:
+      # scripts/version.sh takes this as the version.
+      FORGE_BBS_VERSION: ${{ needs.release.outputs.version }}
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - run: pip install dmgbuild
+      - run: npm ci
+
+      # Tauri builds the app. The disk image is dmgbuild's: Tauri lays its
+      # window out by asking Finder, which does nothing here, and dmgbuild
+      # writes the layout itself (the picture, the two icons, the shortcut
+      # to Applications).
+      - name: Build the app and its disk image
+        run: dmg/build.sh universal
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Forge-BBS-${{ env.FORGE_BBS_VERSION }}-macos
+          path: desktop/src-tauri/target/Forge-BBS-${{ env.FORGE_BBS_VERSION }}.dmg
+
+      - name: Attach it to the release
+        if: github.ref_type == 'tag'
+        run: gh release upload "$GITHUB_REF_NAME" "src-tauri/target/Forge-BBS-$FORGE_BBS_VERSION.dmg" --clobber
+
+  # Windows and Linux. Neither has been run yet; if one fails, the macOS
+  # disk image is still released.
+  others:
+    needs: release
+    if: github.ref_type == 'tag'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Linux build dependencies
+        if: startsWith(matrix.os, 'ubuntu')
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - uses: actions/setup-node@v4
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop/src-tauri
+      - run: npm ci
+        working-directory: desktop
+      - name: Take the version from the tag
+        shell: bash
+        working-directory: desktop
+        run: |
+          node -e '
+            const fs = require("fs"), p = "src-tauri/tauri.conf.json";
+            const c = JSON.parse(fs.readFileSync(p, "utf8"));
+            c.version = process.argv[1];
+            fs.writeFileSync(p, JSON.stringify(c, null, 2) + "\n");
+          ' "${{ needs.release.outputs.version }}"
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: desktop
+          tagName: ${{ github.ref_name }}

@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="420" viewBox="0 0 660 420">
+  <!--
+    The picture behind the icons in the disk image's window. The window is
+    660 by 420; the app's icon sits centred on (170, 205) and the
+    Applications folder on (490, 205), both 128 across (see settings.py).
+    Finder draws each icon's name under it in black or white, depending on
+    the Mac's appearance, so each name gets a mid-grey plate that both read
+    on. After changing this file: npm run dmg:background.
+  -->
+  <defs>
+    <linearGradient id="ink" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#11151c"/>
+      <stop offset="1" stop-color="#07090c"/>
+    </linearGradient>
+    <radialGradient id="glowA" cx="170" cy="205" r="250" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#c04058" stop-opacity=".42"/>
+      <stop offset=".55" stop-color="#c04058" stop-opacity=".10"/>
+      <stop offset="1" stop-color="#c04058" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowB" cx="490" cy="205" r="230" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#67e8f9" stop-opacity=".16"/>
+      <stop offset=".6" stop-color="#67e8f9" stop-opacity=".04"/>
+      <stop offset="1" stop-color="#67e8f9" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="flame" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#c04058"/>
+      <stop offset="1" stop-color="#fbbf24"/>
+    </linearGradient>
+    <linearGradient id="well" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity=".07"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity=".02"/>
+    </linearGradient>
+    <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="1" cy="1" r="1" fill="#97a1b3" fill-opacity=".13"/>
+    </pattern>
+    <linearGradient id="fade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0"/>
+      <stop offset=".25" stop-color="#fff" stop-opacity="1"/>
+      <stop offset=".8" stop-color="#fff" stop-opacity="1"/>
+      <stop offset="1" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+    <mask id="mid"><rect width="660" height="420" fill="url(#fade)"/></mask>
+  </defs>
+
+  <rect width="660" height="420" fill="url(#ink)"/>
+  <rect width="660" height="420" fill="url(#dots)" mask="url(#mid)"/>
+  <rect width="660" height="420" fill="url(#glowA)"/>
+  <rect width="660" height="420" fill="url(#glowB)"/>
+
+  <!-- A terminal's frame: corner marks and a hairline under the title. -->
+  <g fill="none" stroke="#97a1b3" stroke-opacity=".35" stroke-width="1.5" stroke-linecap="round">
+    <path d="M22 38 V22 H38"/>
+    <path d="M622 22 H638 V38"/>
+    <path d="M22 382 V398 H38"/>
+    <path d="M622 398 H638 V382"/>
+  </g>
+
+  <g font-family="Menlo, 'SF Mono', Consolas, monospace">
+    <text x="330" y="62" text-anchor="middle" font-size="20" font-weight="bold" letter-spacing="7" fill="#f26b7a">FORGE UTAH</text>
+    <text x="330" y="86" text-anchor="middle" font-size="11" letter-spacing="3" fill="#97a1b3">B U L L E T I N   B O A R D</text>
+  </g>
+
+  <!-- Where the two icons sit, each with the plate its name is read on. -->
+  <g>
+    <rect x="82" y="118" width="176" height="196" rx="22" fill="url(#well)" stroke="#f26b7a" stroke-opacity=".45" stroke-width="1"/>
+    <rect x="402" y="118" width="176" height="196" rx="22" fill="url(#well)" stroke="#97a1b3" stroke-opacity=".35" stroke-width="1"/>
+    <rect x="98" y="277" width="144" height="26" rx="13" fill="#6c7890"/>
+    <rect x="418" y="277" width="144" height="26" rx="13" fill="#6c7890"/>
+  </g>
+
+  <!-- Drag this way. -->
+  <g fill="none" stroke="url(#flame)" stroke-width="5" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M284 189 L300 205 L284 221" stroke-opacity=".35"/>
+    <path d="M308 189 L324 205 L308 221" stroke-opacity=".6"/>
+    <path d="M332 189 L348 205 L332 221" stroke-opacity=".85"/>
+    <path d="M356 189 L372 205 L356 221"/>
+  </g>
+  <text x="330" y="252" text-anchor="middle" font-family="Menlo, 'SF Mono', Consolas, monospace" font-size="11" letter-spacing="2" fill="#c8cfdb">drag to install</text>
+
+  <!-- The other door. -->
+  <g font-family="Menlo, 'SF Mono', Consolas, monospace" font-size="12">
+    <text x="330" y="356" text-anchor="middle"><tspan fill="#4ade80">$</tspan><tspan fill="#97a1b3"> ssh </tspan><tspan fill="#c8cfdb">bbs.forgeut.dev</tspan></text>
+    <rect x="412" y="345" width="8" height="14" fill="#f26b7a"/>
+  </g>
+</svg>

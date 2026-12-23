@@ -17,9 +17,10 @@ read -r -a SSH <<<"$BBS_SSH"
 remote() { "${SSH[@]}" "$1"; }
 push() { "${SSH[@]}" "cat > $2" <"$1"; }
 
-echo "==> building linux/amd64 binary"
+version=$(scripts/version.sh)
+echo "==> building linux/amd64 binary, version $version"
 mkdir -p bin
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o bin/forge-bbs-linux-amd64 ./cmd/forge-bbs
+GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=$version" -o bin/forge-bbs-linux-amd64 ./cmd/forge-bbs
 
 echo "==> copying files"
 push bin/forge-bbs-linux-amd64 /tmp/forge-bbs.new

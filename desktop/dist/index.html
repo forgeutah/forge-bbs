@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="dark">
+<title>Forge BBS</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body {
+    display: grid; place-items: center;
+    background: #0d1017; color: #c8cfdb;
+    font: 15px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  }
+  main { text-align: center; max-width: 34em; padding: 2em; }
+  h1 { font-size: 1em; letter-spacing: .2em; color: #f26b7a; margin: 0 0 1.5em; }
+  p { margin: .5em 0; }
+  .dim { color: #97a1b3; }
+  button {
+    margin-top: 1.5em; padding: .6em 1.4em; font: inherit; cursor: pointer;
+    background: #c04058; color: #fff; border: 0; border-radius: 4px; font-weight: 700;
+  }
+  button.quiet { background: none; color: #97a1b3; font-weight: 400; text-decoration: underline; margin-top: .75em; padding: .3em; }
+  button:focus-visible { outline: 2px solid #f26b7a; outline-offset: 2px; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>FORGE UTAH</h1>
+  <p id="say" role="status">Connecting…</p>
+  <p id="more" class="dim"></p>
+  <div><button id="act" hidden></button></div>
+  <div><button id="other" class="quiet" hidden></button></div>
+</main>
+<script>
+  // The page built into the app. The window starts here and comes back
+  // here for two things the BBS's own pages cannot do.
+  //
+  // With nothing after the #, it checks that the BBS answers and goes
+  // there, so that a machine with no network shows this and not a blank
+  // window.
+  //
+  // The rest is sign-in. Slack and Google will not sign anyone in from a
+  // window like this, so the member signs in with their own browser and
+  // the browser hands the result back:
+  //
+  //   #signin      The shell sends the window here when the BBS wants a
+  //                sign-in. The button makes a secret (the verifier), keeps
+  //                it, and opens the browser at forge-proxy with the
+  //                secret's SHA-256 and a random state.
+  //   #code=…      The browser came back, through a forgebbs:// link the
+  //                shell caught, with a one-time code. If the state is the
+  //                one made above, the code and the verifier are posted to
+  //                forge-proxy from this window, which answers with the
+  //                session cookie and the BBS.
+  //
+  // The code alone is worth nothing, and the verifier never leaves this
+  // page until that last post. forge-proxy's half is internal/appsignin in
+  // its repository.
+  (function () {
+    "use strict";
+    var bbs = window.__BBS_URL__ || "https://bbs.forgeut.dev";
+    var auth = window.__AUTH_URL__ || "https://auth.forgeut.dev";
+    var callback = window.__CALLBACK__ || "forgebbs://signed-in";
+    var KEY = "forge-sign-in";
+    var GOOD_FOR = 15 * 60 * 1000; // long enough to sign in to Slack from cold
+
+    var say = document.getElementById("say");
+    var more = document.getElementById("more");
+    var act = document.getElementById("act");
+    var other = document.getElementById("other");
+    var timer = null;
+
+    function show(line, detail, button, onClick, second, onSecond) {
+      clearTimeout(timer);
+      say.textContent = line;
+      more.textContent = detail || "";
+      act.hidden = !button;
+      act.textContent = button || "";
+      act.onclick = onClick || null;
+      other.hidden = !second;
+      other.textContent = second || "";
+      other.onclick = onSecond || null;
+      if (button) act.focus();
+    }
+
+    // ------------------------------------------------------------ connecting
+
+    function connect() {
+      show("Connecting…");
+      // A BBS in dev mode on this machine is plain http, which this page
+      // may not fetch. Go straight there.
+      if (/^http:/.test(bbs)) { location.replace(bbs + "/"); return; }
+      // An opaque answer is enough: it says the BBS is there. Whether the
+      // member is signed in is found out by going.
+      fetch(bbs + "/healthz", { mode: "no-cors", cache: "no-store" })
+        .then(function () { location.replace(bbs + "/"); })
+        .catch(function () {
+          show("Can't reach the BBS.",
+            bbs.replace(/^https?:\/\//, "") + " did not answer. Trying again shortly.",
+            "Try again", connect);
+          timer = setTimeout(connect, 15000);
+        });
+    }
+
+    // --------------------------------------------------------------- sign-in
+
+    function b64url(bytes) {
+      var s = "";
+      for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+      return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    }
+    function random(n) {
+      var b = new Uint8Array(n);
+      crypto.getRandomValues(b);
+      return b64url(b);
+    }
+    function sha256(text) {
+      return crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))
+        .then(function (d) { return b64url(new Uint8Array(d)); });
+    }
+
+    function pending() {
+      try {
+        var p = JSON.parse(localStorage.getItem(KEY));
+        return p && p.verifier && p.state && Date.now() - p.at < GOOD_FOR ? p : null;
+      } catch (err) { return null; }
+    }
+
+    function openBrowser(url) {
+      var t = window.__TAURI_INTERNALS__;
+      if (t) return t.invoke("plugin:opener|open_url", { url: url });
+      window.open(url, "_blank", "noopener"); // this page in a browser, for testing
+      return Promise.resolve();
+    }
+
+    function signIn() {
+      var p = { verifier: random(32), state: random(16), at: Date.now() };
+      localStorage.setItem(KEY, JSON.stringify(p));
+      sha256(p.verifier)
+        .then(function (challenge) {
+          return openBrowser(auth + "/auth/app/start" +
+            "?redirect_uri=" + encodeURIComponent(callback) +
+            "&code_challenge=" + challenge +
+            "&state=" + p.state);
+        })
+        .then(function () {
+          show("Finish signing in in your browser.",
+            "It opened a Forge Utah page. Sign in there, choose Continue, and let it open Forge BBS again.",
+            "Open the browser again", signIn);
+        })
+        .catch(function () {
+          show("Could not open your browser.", "Try again, or sign in at " + auth.replace(/^https?:\/\//, "") + " first.",
+            "Try again", signIn);
+        });
+    }
+
+    function askToSignIn(line, detail) {
+      show(line || "Sign in to the Forge BBS.",
+        detail || "Sign-in happens in your own browser, with your Forge Utah Slack account. It comes back here by itself.",
+        "Sign in with your browser", signIn);
+    }
+
+    function finish(args) {
+      var p = pending();
+      // The link can be opened by anything. Only a code that answers the
+      // request this page made is used, and each request is used once.
+      if (!p || !args.code || args.state !== p.state) {
+        askToSignIn("That sign-in did not match this one.",
+          "It may have been started some time ago, or somewhere else. Start again.");
+        return;
+      }
+      localStorage.removeItem(KEY);
+      show("Signing you in…");
+      var form = document.createElement("form");
+      form.method = "post";
+      form.action = auth + "/auth/app/token";
+      [["code", args.code], ["code_verifier", p.verifier], ["return_to", bbs + "/"]].forEach(function (f) {
+        var input = document.createElement("input");
+        input.type = "hidden";
+        input.name = f[0];
+        input.value = f[1];
+        form.appendChild(input);
+      });
+      document.body.appendChild(form);
+      form.submit();
+      // If forge-proxy refuses the code, the window is on its answer, which
+      // is a line of JSON. There is nothing here to catch that with, and no
+      // way back but starting the app again; it only happens when a code is
+      // more than two minutes old.
+    }
+
+    // ----------------------------------------------------------------- which
+
+    function route() {
+      var hash = location.hash.replace(/^#/, "");
+      if (!hash) { connect(); return; }
+      if (hash === "signin") { askToSignIn(); return; }
+      var args = {};
+      hash.split("&").forEach(function (pair) {
+        var i = pair.indexOf("=");
+        if (i > 0) args[pair.slice(0, i)] = decodeURIComponent(pair.slice(i + 1));
+      });
+      // Take the code out of the address, so going back does not spend it
+      // twice.
+      history.replaceState(null, "", location.pathname + "#signin");
+      finish(args);
+    }
+
+    // The shell moves this page between its states by changing what is
+    // after the #, which does not load the page again.
+    window.addEventListener("hashchange", route);
+    window.addEventListener("online", function () { if (!location.hash) connect(); });
+    route();
+  })();
+</script>
+</body>
+</html>

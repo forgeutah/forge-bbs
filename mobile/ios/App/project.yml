@@ -10,6 +10,15 @@
 name: ForgeBBS
 options:
   bundleIdPrefix: dev.forgeut
+  # The app's version is the repository's (scripts/version.sh, from the
+  # newest v* tag). It is written to Version.xcconfig each time the project
+  # is generated, so run xcodegen again after a new tag.
+  preGenCommand: |
+    v=../../../scripts/version.sh
+    printf 'MARKETING_VERSION = %s\nCURRENT_PROJECT_VERSION = %s\n' "$($v --base)" "$($v --code)" > Version.xcconfig
+configFiles:
+  Debug: Version.xcconfig
+  Release: Version.xcconfig
   # Keep in step with ../Package.swift and ../../scripts/build-ios.sh.
   deploymentTarget:
     iOS: "17.0"
@@ -28,8 +37,6 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.forgeut.bbs
         PRODUCT_NAME: forge-bbs
-        MARKETING_VERSION: "0.1.0"
-        CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "6.0"
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES

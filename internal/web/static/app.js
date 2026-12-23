@@ -44,6 +44,7 @@
     if (e.kind === "chat" && !e.mine && e.room !== thisRoom && myRooms.indexOf(e.room) !== -1) {
       bump(e.room);
     }
+    if (e.kind === "thread" && !e.mine) checkNotes();
     if (stale) soon();
   }
 
@@ -97,6 +98,89 @@
     stream.onmessage = function (msg) {
       try { onEvent(JSON.parse(msg.data)); } catch (err) { /* not ours */ }
     };
+    // Also on every (re)connection: whatever arrived while the page was
+    // loading, or the machine was asleep, is found then.
+    stream.onopen = function () { checkNotes(); };
+  }
+
+  // ------------------------------------------------------------ desktop app
+  //
+  // Inside the desktop app (desktop/ in this repository) a reply to you or
+  // an @mention raises a notification, and a link to another site opens in
+  // your browser. In a browser tab none of this runs.
+  //
+  // What counts as news is what the notifications page lists. When a thread
+  // changes, that page is read again and its unread rows are compared with
+  // the ones already announced, which are remembered across restarts.
+
+  var inApp = !!window.__FORGE_DESKTOP__;
+  var checking = false;
+  var checkAgain = false;
+  var asked = false;
+
+  function announced() {
+    try { return JSON.parse(localStorage.getItem("bbs-announced")); } catch (err) { return null; }
+  }
+
+  function checkNotes() {
+    if (!inApp || !window.Notification) return;
+    if (checking) { checkAgain = true; return; }
+    if (!asked && Notification.permission === "default") {
+      asked = true;
+      try { Notification.requestPermission(); } catch (err) { /* asked next time */ }
+    }
+    checking = true;
+    fetch("/notifications", { credentials: "same-origin", headers: { "X-Requested-With": "fetch" } })
+      .then(function (res) { return res.ok ? res.text() : null; })
+      .then(function (html) {
+        if (!html) return;
+        var doc = new DOMParser().parseFromString(html, "text/html");
+        if (!doc.getElementById("list")) return; // not the list: signed out, or an error page
+        var before = announced();
+        var now = {};
+        var fresh = [];
+        doc.querySelectorAll("#list a.row.unread").forEach(function (a) {
+          var thread = (a.getAttribute("href") || "").split("#")[0];
+          var time = a.querySelector("time");
+          var at = time ? time.getAttribute("datetime") : "";
+          now[thread] = at;
+          // The first run only takes stock: what is already waiting is on
+          // the page, and is not news.
+          if (!before || before[thread] === at) return;
+          if (location.pathname === thread && document.hasFocus()) return; // being read right now
+          var title = a.querySelector(".title");
+          if (title) {
+            title = title.cloneNode(true);
+            title.querySelectorAll(".sr").forEach(function (el) { el.remove(); });
+          }
+          var meta = a.querySelector(".meta");
+          fresh.push({ title: title ? title.textContent.trim() : "Forge BBS", body: meta ? meta.textContent.trim() : "" });
+        });
+        try { localStorage.setItem("bbs-announced", JSON.stringify(now)); } catch (err) { /* private mode */ }
+        if (fresh.length > 3) {
+          // Back after a while: one line, not a pile.
+          new Notification("Forge BBS", { body: fresh.length + " posts have something new for you" });
+        } else {
+          fresh.forEach(function (n) { new Notification(n.title, { body: n.body }); });
+        }
+      })
+      .catch(function () { /* offline: the next event tries again */ })
+      .then(function () {
+        checking = false;
+        if (checkAgain) { checkAgain = false; checkNotes(); }
+      });
+  }
+
+  if (inApp) {
+    // The app's window is for the BBS. A link to anywhere else is marked to
+    // open outside it, which the app does in the member's own browser.
+    // Sign-in and the account page stay inside: they are part of getting in.
+    document.addEventListener("click", function (e) {
+      var a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+      if (!a || a.host === location.host || "inApp" in a.dataset) return;
+      if (a.protocol !== "http:" && a.protocol !== "https:") return;
+      a.target = "_blank";
+    }, true);
   }
 
   // ------------------------------------------------------------ chat counts
