@@ -5,6 +5,12 @@ plugins {
     alias(libs.plugins.compose.compiler)
 }
 
+// The app's version is the repository's: scripts/version.sh, from the newest
+// v* git tag. Nothing here needs editing for a release.
+fun repoVersion(flag: String): String =
+    providers.exec { commandLine("sh", rootDir.resolve("../../scripts/version.sh").path, flag) }
+        .standardOutput.asText.get().trim()
+
 android {
     namespace = "dev.forgeut.bbs.app"
     compileSdk = libs.versions.compile.sdk.get().toInt()
@@ -13,8 +19,9 @@ android {
         applicationId = "dev.forgeut.bbs"
         minSdk = libs.versions.min.sdk.get().toInt()
         targetSdk = libs.versions.compile.sdk.get().toInt()
-        versionCode = 1
-        versionName = "0.1.0"
+        // Android wants a whole number of at least 1 that only goes up.
+        versionCode = maxOf(1, repoVersion("--code").toInt())
+        versionName = repoVersion("--base")
     }
 
     buildTypes {

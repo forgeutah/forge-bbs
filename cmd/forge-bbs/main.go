@@ -531,7 +531,15 @@ func newServer(cfg config, st *store.Store, h *hub.Hub) (*server, error) {
 	return &server{Server: srv, restart: restart}, nil
 }
 
+// version is what this binary was built from. The build sets it from
+// scripts/version.sh (see deploy/deploy.sh); a plain `go build` leaves it.
+var version = "dev"
+
 func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "version" || os.Args[1] == "--version") {
+		fmt.Println(version)
+		return
+	}
 	cfg, err := loadConfig()
 	if err != nil {
 		log.Fatal(err)
@@ -576,7 +584,7 @@ func main() {
 	}()
 
 	go func() {
-		log.Info("forge-bbs listening", "addr", cfg.Addr, "dev", cfg.Dev)
+		log.Info("forge-bbs listening", "version", version, "addr", cfg.Addr, "dev", cfg.Dev)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, ssh.ErrServerClosed) {
 			log.Error("server stopped", "error", err)
 			stop()

@@ -44,7 +44,7 @@
 <footer class="foot">
   <span class="keys" id="keys" aria-hidden="true"></span>
   {{if .SSHHost}}<span>The same boards in your terminal: <code>ssh {{.SSHHost}}</code></span>{{end}}
-  {{if .AuthURL}}<a href="{{.AuthURL}}">account and sign out</a>{{end}}
+  {{if .AuthURL}}<a href="{{.AuthURL}}" data-in-app>account and sign out</a>{{end}}
   {{if .Dev}}<span class="dev">dev mode · /dev/as/&lt;name&gt; switches member</span>{{end}}
 </footer>
 </body>

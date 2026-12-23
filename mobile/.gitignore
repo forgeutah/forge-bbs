@@ -8,6 +8,7 @@
 /ios/Sources/ForgeBBSCore/*.swift
 /ios/.build/
 /ios/.swiftpm/
+/ios/App/Version.xcconfig
 /ios/App/*.xcodeproj/
 /ios/App/Info.plist
 xcuserdata/
