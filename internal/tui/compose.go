@@ -194,7 +194,7 @@ func (c *composer) submit(a *App) tea.Cmd {
 		}
 	}
 	a.threads.focus = focusList
-	a.reloadPreview()
+	a.threads.keepListVisible(a)
 	a.say("posted in %s", c.boardSlug)
 	return nil
 }

@@ -185,8 +185,9 @@ func TestPicturesStayOutOfTheWay(t *testing.T) {
 		return im.Clip == nil || !box.Intersect(*im.Clip).Empty()
 	}
 	v := a.View()
-	if len(v.Images) != 2 || !shown(v.Images[0]) {
-		t.Fatalf("the cat should be on screen: %+v", v.Images)
+	// The card's picture is below the fold, and is not read until it shows.
+	if len(v.Images) != 1 || !shown(v.Images[0]) {
+		t.Fatalf("the cat should be on screen, alone: %+v", v.Images)
 	}
 	// Nothing is drawn below the thread's lines: not on the "more below"
 	// row, and not on the status bar.
@@ -198,7 +199,7 @@ func TestPicturesStayOutOfTheWay(t *testing.T) {
 
 	press(a, "ctrl+k")
 	v = a.View()
-	if len(v.Images) != 2 {
+	if len(v.Images) != 1 {
 		t.Fatalf("%d images with the command list open", len(v.Images))
 	}
 	if shown(v.Images[0]) {
@@ -215,11 +216,8 @@ func TestPicturesStayOutOfTheWay(t *testing.T) {
 		t.Errorf("%d images on the help screen", n)
 	}
 	press(a, "esc", "h")
-	if n := len(a.View().Images); n != 0 {
-		t.Errorf("%d images on the board", n)
-	}
-	if a.threads.previews != nil || a.threads.pics != nil {
-		t.Error("the closed post's pictures are still held")
+	if a.threads.previews != nil {
+		t.Error("the closed post's previews are still held")
 	}
 }
 
@@ -234,5 +232,51 @@ func TestNoPreviewsNoPictures(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(t.TempDir(), "media")); err == nil {
 		t.Fatal("unexpected directory")
+	}
+}
+
+// On the list a post's card has its previews too: the linked picture, a
+// little smaller than when the post is open, and the page's card.
+func TestCardsInTheListHavePreviews(t *testing.T) {
+	_, a, _ := previewWorld(t)
+	press(a, "h")
+	if a.threads.open != nil {
+		t.Fatal("still inside the post")
+	}
+	v := a.View()
+	mustContain(t, a, "Links", "a cat", "The Go Blog", "Go 1.26 is released")
+	if len(v.Images) != 2 {
+		t.Fatalf("%d images on the list, want the cat and the blog's picture", len(v.Images))
+	}
+	rows := strings.Split(ansi.Strip(v.Content), "\n")
+	text := 0
+	for i, l := range rows {
+		if strings.Contains(l, "blog.example") {
+			text = i
+		}
+	}
+	// In the list's column, right of the boards, in line with the text.
+	cat := v.Images[0]
+	if cat.X != listBoards+1+4 || cat.Y != text+2 || cat.Height > cardShotRows || cat.Width != 2*cat.Height*2 {
+		t.Errorf("cat at %d,%d size %dx%d; the text ends on row %d", cat.X, cat.Y, cat.Width, cat.Height, text)
+	}
+	if cat.Clip.Min.X != listBoards+1 || cat.Clip.Max.X != a.w {
+		t.Errorf("clip %v is not the list's column", cat.Clip)
+	}
+	for i, l := range rows {
+		if ansi.StringWidth(l) != a.w {
+			t.Fatalf("row %d is %d wide", i, ansi.StringWidth(l))
+		}
+	}
+	dump(t, "21-cards-previews", a)
+
+	// The notifications list is rows, not cards: no pictures there.
+	a.threads.focus = focusBoards
+	press(a, "k", "k", "k", "k", "j")
+	if a.threads.mode != viewNotes {
+		t.Fatalf("not on notifications: mode %d", a.threads.mode)
+	}
+	if n := len(a.View().Images); n != 0 {
+		t.Errorf("%d images on notifications", n)
 	}
 }

@@ -125,6 +125,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.intro = nil
 		}
 		a.threads.keepVisible(a)
+		a.threads.keepListVisible(a)
 		return a, nil
 	case hub.Event:
 		a.onEvent(msg)
@@ -137,6 +138,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.cellW, a.cellH = msg.CellWidth, msg.CellHeight
 		a.blocks = msg.Protocol == tea.ImageProtocolHalfBlocks
 		a.threads.keepVisible(a)
+		a.threads.keepListVisible(a)
 		return a, nil
 	case introTickMsg:
 		if a.intro == nil {
@@ -255,8 +257,10 @@ func (a *App) onEvent(e hub.Event) {
 	case hub.Profile:
 		a.reloadPeople()
 	case hub.Preview:
-		// A link somewhere has a preview now. If it is in the post on
-		// screen, this is where it appears.
+		// A link somewhere has a preview now.
+		// If it is in a post on screen, this is where it appears.
+		a.loadListPreviews()
+		a.threads.keepListVisible(a)
 		if a.threads.open != nil {
 			a.loadPreviews()
 			a.threads.keepVisible(a)
@@ -474,19 +478,8 @@ func (a *App) reloadThreads() {
 			a.threads.ti = i
 		}
 	}
-	a.reloadPreview()
-}
-
-func (a *App) reloadPreview() {
-	a.threads.preview = nil
-	if t := a.threads.current(); t != nil {
-		posts, err := a.st.Posts(a.ctx, a.me.ID, t.ID)
-		if err != nil {
-			a.fail(err)
-			return
-		}
-		a.threads.preview = posts
-	}
+	a.loadListPreviews()
+	a.threads.keepListVisible(a)
 }
 
 func (a *App) reloadPosts() {

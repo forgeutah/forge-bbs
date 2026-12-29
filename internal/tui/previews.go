@@ -29,12 +29,12 @@ const (
 	defaultCellW, defaultCellH = 10, 20
 )
 
-// shot is a picture placed in the open post's lines.
+// shot is a picture placed in some lines: an open post's, or the list's.
 type shot struct {
+	// name is the stored picture's.
 	name string
-	img  image.Image
 	// line is the line it starts on and col the cell, counted from the
-	// first line and the left edge of the main column.
+	// first line and the left edge of the column the lines are in.
 	line, col  int
 	cols, rows int
 }
@@ -45,33 +45,14 @@ func (a *App) WithPreviews(s *preview.Service) *App {
 	return a
 }
 
-// loadPreviews reads what the open post's links lead to, and has each
-// picture ready to draw.
+// loadPreviews reads what the open post's links lead to.
 func (a *App) loadPreviews() {
 	t := &a.threads
 	if a.previews == nil || t.open == nil {
-		t.previews, t.pics = nil, nil
+		t.previews = nil
 		return
 	}
 	t.previews = a.previews.ForPosts(a.ctx, t.all)
-	pics := make(map[string]image.Image)
-	for _, list := range t.previews {
-		for _, p := range list {
-			if p.Image == "" || pics[p.Image] != nil {
-				continue
-			}
-			if img := t.pics[p.Image]; img != nil {
-				pics[p.Image] = img
-				continue
-			}
-			// A picture that cannot be read is left out; a card still
-			// has its words.
-			if img, err := a.previews.Picture(p.Image); err == nil {
-				pics[p.Image] = img
-			}
-		}
-	}
-	t.pics = pics
 }
 
 // box returns the cells a picture of pw x ph pixels takes: its own size,
@@ -94,18 +75,18 @@ func (a *App) box(pw, ph, maxCols, maxRows int) (cols, rows int) {
 }
 
 // previewLines draws a post's previews, w cells wide, to go under its
-// body. The pictures are returned with their place in those lines.
-func (t *threadsView) previewLines(a *App, list []*store.Preview, w int) (lines []string, shots []shot) {
+// text. A linked picture gets at most maxRows rows. The pictures are
+// returned with their place in those lines.
+func (t *threadsView) previewLines(a *App, list []*store.Preview, w, maxRows int) (lines []string, shots []shot) {
 	for _, p := range list {
-		img := t.pics[p.Image]
 		switch p.Kind {
 		case store.PreviewImage:
-			cols, rows := a.box(p.ImageW, p.ImageH, min(w, shotCols), shotRows)
-			if img == nil || rows == 0 {
+			cols, rows := a.box(p.ImageW, p.ImageH, min(w, shotCols), maxRows)
+			if p.Image == "" || rows == 0 {
 				continue
 			}
 			lines = append(lines, "")
-			shots = append(shots, shot{name: p.Image, img: img, line: len(lines), cols: cols, rows: rows})
+			shots = append(shots, shot{name: p.Image, line: len(lines), cols: cols, rows: rows})
 			for range rows {
 				lines = append(lines, "")
 			}
@@ -115,7 +96,7 @@ func (t *threadsView) previewLines(a *App, list []*store.Preview, w int) (lines 
 			cols, rows := 0, 0
 			// Half blocks make a picture this small into a smudge, so a
 			// terminal that has nothing better gets the words alone.
-			if img != nil && !a.blocks && w >= 48 {
+			if p.Image != "" && !a.blocks && w >= 48 {
 				cols, rows = a.box(p.ImageW, p.ImageH, thumbCols, thumbRows)
 			}
 			pad := 0
@@ -135,7 +116,7 @@ func (t *threadsView) previewLines(a *App, list []*store.Preview, w int) (lines 
 			}
 			lines = append(lines, "")
 			if cols > 0 {
-				shots = append(shots, shot{name: p.Image, img: img, line: len(lines), col: 2, cols: cols, rows: rows})
+				shots = append(shots, shot{name: p.Image, line: len(lines), col: 2, cols: cols, rows: rows})
 			}
 			for i := range max(len(text), rows) {
 				l := sLine.Render("│") + " " + strings.Repeat(" ", pad)
@@ -167,25 +148,56 @@ func clip(lines []string, n int) []string {
 	return lines
 }
 
-// place turns the open post's pictures into images on the screen. top is
-// the screen row of the first line shown, scroll how many lines are above
-// it, and w x h the cells the lines are shown in. Every picture is passed
-// on, the ones scrolled out of sight too: Bubble Tea sends a picture to the
-// terminal the first time it shows and keeps it there while it is listed,
-// so scrolling back to one costs nothing.
-func place(shots []shot, top, scroll, w, h int) []tea.Image {
-	if len(shots) == 0 {
+// maxPics is how many decoded pictures a session holds on to beyond the
+// ones on screen.
+const maxPics = 48
+
+// place turns pictures laid out in lines into images on the screen. The
+// lines are shown in a window w x h cells whose top-left cell is at x, top,
+// scrolled down by scroll lines.
+//
+// A picture is read from disk the first time it is in the window. From then
+// on it is passed to Bubble Tea whether or not it is in sight: Bubble Tea
+// sends a picture to the terminal the first time it shows and keeps it
+// there while it is listed, so scrolling back to one costs nothing.
+func (t *threadsView) place(a *App, shots []shot, x, top, scroll, w, h int) []tea.Image {
+	if len(shots) == 0 || a.previews == nil {
 		return nil
 	}
-	window := image.Rect(0, top, w, top+h)
+	window := image.Rect(x, top, x+w, top+h)
 	out := make([]tea.Image, 0, len(shots))
+	listed := map[string]bool{}
 	for _, s := range shots {
+		img := t.pics[s.name]
+		if img == nil && s.line < scroll+h && s.line+s.rows > scroll {
+			// A picture that cannot be read leaves its rows empty.
+			var err error
+			if img, err = a.previews.Picture(s.name); err != nil {
+				continue
+			}
+			if t.pics == nil {
+				t.pics = make(map[string]image.Image)
+			}
+			t.pics[s.name] = img
+		}
+		if img == nil {
+			continue
+		}
+		listed[s.name] = true
 		out = append(out, tea.Image{
-			Image: s.img, Key: s.name,
-			X: s.col, Y: top + s.line - scroll,
+			Image: img, Key: s.name,
+			X: x + s.col, Y: top + s.line - scroll,
 			Width: s.cols, Height: s.rows,
 			Clip: &window,
 		})
+	}
+	// Pictures from screens left behind are let go once there are many.
+	if len(t.pics) > maxPics {
+		for name := range t.pics {
+			if !listed[name] {
+				delete(t.pics, name)
+			}
+		}
 	}
 	return out
 }

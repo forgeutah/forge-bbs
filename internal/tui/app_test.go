@@ -680,56 +680,148 @@ func TestRepliesNestAsDeepAsTheConversationGoes(t *testing.T) {
 	}
 }
 
-// On the thread list, the pane on the right shows the selected thread from
-// the top: every post, nested as it is when open, as far as there is room.
-func TestPreviewShowsTheWholeThread(t *testing.T) {
+// The list of posts is a column of cards: each post whole, with no pane
+// beside it. The replies are what opening it is for.
+func TestTheListShowsEachPostWhole(t *testing.T) {
 	w := newWorld(t)
 	a := w.join(t, 1, "tomk")
-	press(a, "esc", "n", "Preview me", "tab", "the opening post", "ctrl+s", "enter")
-	press(a, "r", "first reply", "ctrl+s", "r", "nested under first", "ctrl+s", "R", "second reply", "ctrl+s", "h")
+	press(a, "esc", "n", "Older post", "tab", "said first", "ctrl+s")
+	press(a, "n", "Read me", "tab", "the opening post", "enter", "its second line", "ctrl+s", "enter")
+	press(a, "r", "a reply nobody sees from the list", "ctrl+s", "h")
 	if a.threads.open != nil {
 		t.Fatal("still inside the thread")
 	}
-	mustContain(t, a, "Preview me", "3 replies", "the opening post", "first reply", "nested under first", "second reply", "enter to open")
+	mustContain(t, a, "Read me", "@tomk · 1 reply", "the opening post", "its second line", "Older post", "said first")
 	s := screen(a)
-	if strings.Contains(s, "LATEST") || strings.Contains(s, "more post") {
-		t.Fatalf("a thread that fits should show whole, with no summary:\n%s", s)
+	if strings.Contains(s, "a reply nobody sees") || strings.Contains(s, "enter to open") {
+		t.Fatalf("the list should show posts, not their replies or a preview pane:\n%s", s)
 	}
-	// Reading order, with the nested reply pushed right of the one it answers.
-	col := map[string]int{}
-	row := map[string]int{}
-	for y, l := range strings.Split(s, "\n") {
-		_, pane, ok := strings.Cut(l[strings.LastIndex(l, "│")+1:], "")
-		if !ok {
-			continue
-		}
-		for _, body := range []string{"the opening post", "first reply", "nested under first", "second reply"} {
-			if i := strings.Index(pane, body); i >= 0 {
-				col[body], row[body] = i, y
+	// Newest first, each under its own title, the selected one marked all
+	// the way down.
+	rows := strings.Split(s, "\n")
+	at := func(want string) int {
+		for y, l := range rows {
+			if strings.Contains(l, want) {
+				return y
 			}
 		}
+		t.Fatalf("no row says %q", want)
+		return 0
 	}
-	if !(row["the opening post"] < row["first reply"] && row["first reply"] < row["nested under first"] && row["nested under first"] < row["second reply"]) {
-		t.Fatalf("posts are out of order: %v", row)
+	if !(at("Read me") < at("the opening post") && at("its second line") < at("Older post") && at("Older post") < at("said first")) {
+		t.Fatalf("cards are out of order:\n%s", s)
 	}
-	if !(col["nested under first"] > col["first reply"] && col["first reply"] == col["second reply"] && col["first reply"] > col["the opening post"]) {
-		t.Fatalf("nesting is not shown: %v", col)
+	for y := at("Read me"); y <= at("its second line"); y++ {
+		if !strings.Contains(rows[y], "│▌") {
+			t.Fatalf("row %d of the selected card has no mark: %q", y, rows[y])
+		}
 	}
-	dump(t, "12-preview", a)
+	if strings.Contains(rows[at("said first")], "▌") {
+		t.Fatal("the other card is marked too")
+	}
+	// The list has the whole width right of the boards.
+	if n := strings.Count(rows[at("the opening post")], "│"); n != 1 {
+		t.Fatalf("%d column rules on a list row, want only the one after the boards", n)
+	}
+	dump(t, "12-cards", a)
 
-	// More than fits: the rest is counted, and every row is still full width.
-	press(a, "l")
-	for i := range 30 {
-		press(a, "R", fmt.Sprintf("reply number %d", i), "ctrl+s")
+	// j moves to the next card and enter opens it.
+	press(a, "j", "enter")
+	if a.threads.open == nil || a.threads.open.Title != "Older post" {
+		t.Fatalf("enter did not open the selected card: %+v", a.threads.open)
 	}
-	press(a, "h")
-	mustContain(t, a, "the opening post", "more replies · enter to open")
-	if strings.Contains(screen(a), "reply number 29") {
-		t.Fatal("the last reply is shown though the thread does not fit: the preview should read from the top")
+}
+
+// A long post is cut short on its card, and says by how much.
+func TestALongPostIsCutShortOnItsCard(t *testing.T) {
+	w := newWorld(t)
+	a := w.join(t, 1, "tomk")
+	keys := []string{"esc", "n", "Long one", "tab"}
+	for i := range 20 {
+		keys = append(keys, fmt.Sprintf("line %d", i), "enter")
+	}
+	press(a, append(keys, "the end", "ctrl+s")...)
+	mustContain(t, a, "line 0", "line 11", "… 9 more lines · enter to read on")
+	if s := screen(a); strings.Contains(s, "line 12") || strings.Contains(s, "the end") {
+		t.Fatalf("the card shows more than its share:\n%s", s)
+	}
+	press(a, "enter")
+	mustContain(t, a, "line 12", "the end")
+}
+
+// With more cards than fit, the list scrolls by lines to keep the selected
+// card whole on screen, and every frame stays the terminal's size.
+func TestTheListScrollsToTheSelectedCard(t *testing.T) {
+	w := newWorld(t)
+	a := w.join(t, 1, "tomk")
+	press(a, "esc")
+	for i := range 12 {
+		press(a, "n", fmt.Sprintf("Post %d", i), "tab", fmt.Sprintf("body %d", i), "enter", "more", "ctrl+s")
+	}
+	// The newest is on top and selected.
+	mustContain(t, a, "Post 11", "body 11")
+	if strings.Contains(screen(a), "Post 0") {
+		t.Fatal("twelve cards should not fit")
+	}
+	for range 11 {
+		press(a, "j")
+		cur := a.threads.current()
+		mustContain(t, a, cur.Title, "body "+strings.TrimPrefix(cur.Title, "Post "))
+	}
+	mustContain(t, a, "Post 0", "body 0")
+	if strings.Contains(screen(a), "Post 11") {
+		t.Fatal("the list did not scroll")
 	}
 	for i, l := range strings.Split(screen(a), "\n") {
 		if got := ansi.StringWidth(l); got != a.w {
 			t.Fatalf("line %d is %d wide, want %d", i, got, a.w)
 		}
 	}
+	if n := len(strings.Split(screen(a), "\n")); n != a.h {
+		t.Fatalf("%d rows, want %d", n, a.h)
+	}
+	press(a, "k", "k", "k", "k", "k", "k", "k", "k", "k", "k", "k")
+	mustContain(t, a, "Post 11", "body 11")
+}
+
+// A post taller than the screen can be read to its end: j goes further
+// through it before it goes to the next one, and k comes back the same way.
+func TestATallPostScrollsBeforeTheCursorMoves(t *testing.T) {
+	w := newWorld(t)
+	a := w.join(t, 1, "tomk")
+	keys := []string{"esc", "n", "Tall", "tab"}
+	for i := range 60 {
+		keys = append(keys, fmt.Sprintf("row %d", i), "enter")
+	}
+	press(a, append(keys, "last row", "ctrl+s", "enter")...)
+	press(a, "R", "the reply", "ctrl+s", "g")
+	mustContain(t, a, "row 0")
+	if strings.Contains(screen(a), "last row") {
+		t.Fatal("sixty rows should not fit")
+	}
+	steps := 0
+	for a.threads.pi == 0 && steps < 20 {
+		press(a, "j")
+		steps++
+		if a.threads.pi == 0 && strings.Contains(screen(a), "last row") {
+			break
+		}
+	}
+	if a.threads.pi != 0 || !strings.Contains(screen(a), "last row") {
+		t.Fatalf("j left the post after %d presses without showing its end", steps)
+	}
+	press(a, "j")
+	if a.threads.pi != 1 {
+		t.Fatal("j at the end of the post should go to the reply")
+	}
+	mustContain(t, a, "the reply")
+	// Back up: the post is entered from its end.
+	press(a, "k")
+	if a.threads.pi != 0 || !strings.Contains(screen(a), "last row") || strings.Contains(screen(a), "row 0\n") {
+		t.Fatal("k should land on the end of the tall post")
+	}
+	for range 20 {
+		press(a, "k")
+	}
+	mustContain(t, a, "row 0", "row 1")
 }

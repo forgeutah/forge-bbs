@@ -52,10 +52,11 @@ func TestHandlesAreLitInPostsAndChat(t *testing.T) {
 	if n := strings.Count(body, sAt.Render("@sandy")); n != 1 {
 		t.Fatalf("@sandy is lit %d times in the post, want once:\n%q", n, body)
 	}
-	// The same in the preview beside the list, and in chat.
+	// The same on the post's card in the list, and in chat.
 	press(mia, "h")
-	if raw := mia.View().Content; !strings.Contains(raw, "@sandy") || !strings.Contains(strings.Join(renderBody(mia.threads.preview[0].Body, 60), "\n"), sAt.Render("@sandy")) {
-		t.Fatal("@sandy is not lit in the preview")
+	cards, _, _ := mia.threads.cards(mia, 80)
+	if n := strings.Count(strings.Join(cards, "\n"), sAt.Render("@sandy")); n != 1 {
+		t.Fatalf("@sandy is lit %d times on the card, want once", n)
 	}
 	press(mia, "2", "enter", "ping @sandy now", "enter")
 	mustContain(t, mia, "@mia ping @sandy now")

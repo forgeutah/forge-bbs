@@ -248,11 +248,16 @@ Palette, as in `internal/tui/styles.go`: backgrounds `#0B0E13`, `#11151C`,
 
 - **Posts.** (Called threads until December 2026, and still `threads` in the
   code and database. On screen a post is the top-level item and the replies
-  under it are its thread.) Your boards down the left, a board's posts in the middle, a
-  preview on the right. A new member starts in `general` only; `b` lists
+  under it are its thread.) Your boards down the left, and a board's posts beside them as
+  a column of cards: each post whole, with its title, who wrote it, what it
+  says (the first twelve lines of a long one) and what its links lead to.
+  `enter` opens one, which is where its replies are. A new member starts in `general` only; `b` lists
   every board with a checkbox to join or leave it. Start a post (discussion, question or show), reply (`r` answers the selected reply, `R` the original post),
   mark a reply helpful, accept an answer on your own post. Unread posts
   are marked, per person.
+- **Long posts scroll.** When a post or a card is taller than the screen,
+  `j` goes further through it before it goes to the next one, and `k`
+  comes back the same way.
 - **Deep replies fold.** Four levels of replies are shown under a post.
   Anything deeper is a "N more replies" line under the fourth; `enter` on
   that reply steps into it as a sub-thread, where the count starts again,

@@ -557,6 +557,8 @@ type Thread struct {
 	CreatedAt    time.Time
 	LastPostAt   time.Time
 	LastPostID   int64
+	// Body is what the opening post says.
+	Body string
 }
 
 // Answered reports whether a reply has been accepted as the answer.
@@ -564,7 +566,8 @@ func (t *Thread) Answered() bool { return t.AnswerPostID != 0 }
 
 const threadSelect = `SELECT t.id, t.board_id, b.slug, t.author_id, m.handle, t.title, t.kind, COALESCE(t.answer_post_id, 0),
 	(SELECT COUNT(*) FROM posts p WHERE p.thread_id = t.id) - 1,
-	COALESCE(r.last_post_id, 0) < t.last_post_id, t.created_at, t.last_post_at, t.last_post_id
+	COALESCE(r.last_post_id, 0) < t.last_post_id, t.created_at, t.last_post_at, t.last_post_id,
+	COALESCE((SELECT p.body FROM posts p WHERE p.thread_id = t.id ORDER BY p.id LIMIT 1), '')
 	FROM threads t JOIN boards b ON b.id = t.board_id JOIN members m ON m.id = t.author_id
 	LEFT JOIN thread_reads r ON r.thread_id = t.id AND r.member_id = ?1`
 
@@ -572,7 +575,7 @@ func scanThread(r scanner) (*Thread, error) {
 	var t Thread
 	var created, last int64
 	if err := r.Scan(&t.ID, &t.BoardID, &t.BoardSlug, &t.AuthorID, &t.AuthorHandle, &t.Title, &t.Kind, &t.AnswerPostID,
-		&t.Replies, &t.Unread, &created, &last, &t.LastPostID); err != nil {
+		&t.Replies, &t.Unread, &created, &last, &t.LastPostID, &t.Body); err != nil {
 		return nil, err
 	}
 	t.CreatedAt, t.LastPostAt = time.Unix(created, 0), time.Unix(last, 0)
