@@ -87,7 +87,16 @@ func New(st *store.Store, dir string) (*Service, error) {
 }
 
 // Start fetches queued addresses until ctx ends.
+//
+// It first forgets the links that had nothing to show. A new version may
+// read pages the last one could not, and this way a deploy is all it takes
+// for those links to be tried again, not a day's wait.
 func (s *Service) Start(ctx context.Context) {
+	if n, err := s.st.ForgetEmptyPreviews(ctx); err != nil {
+		log.Error("preview: forget empty previews", "error", err)
+	} else if n > 0 {
+		log.Info("preview: links with nothing to show will be tried again", "count", n)
+	}
 	for range workers {
 		go func() {
 			for {

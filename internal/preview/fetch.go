@@ -39,8 +39,9 @@ const (
 	// maxRedirects is how many times a fetch may be sent somewhere else.
 	maxRedirects = 5
 	// maxPage is how much of a page is read. What a page says about itself
-	// is in its head.
-	maxPage = 512 << 10
+	// is in its head, but a head can be long: YouTube's tags come after
+	// 800 KB of scripts.
+	maxPage = 3 << 20
 	// maxImageBytes is the largest picture downloaded.
 	maxImageBytes = 10 << 20
 	// maxPixels is the largest picture decoded: a small file can claim to

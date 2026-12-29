@@ -498,7 +498,8 @@ what kind of thing it is and the page's words. Pictures are files in
 served to members at `/media/<name>`. A stored picture is always a JPEG or
 PNG encoded here, at most 1200 pixels on its long side, never the bytes
 the other site sent. A link with nothing to show is remembered too, and
-tried again a day later if its post is opened. A preview is not refreshed
+tried again a day later if its post is opened, or sooner after a restart:
+starting forgets every link that had nothing to show. A preview is not refreshed
 once it exists. If `media/` is lost the posts still open, and each picture
 is fetched again when its post is.
 
@@ -508,8 +509,7 @@ to public addresses: loopback, private networks, link-local addresses
 (cloud metadata), and the tailnet's range are refused, checked on the
 address actually connected to, so a name that resolves to one of them, or
 a redirect to one, is refused as well. It speaks only http and https,
-follows five redirects, gives one address 15 seconds, reads the first 512
-KB of a page, and takes pictures up to 10 MB and 25 megapixels. A page's
+follows five redirects, gives one address 15 seconds, reads the first 3 MB of a page, and takes pictures up to 10 MB and 25 megapixels. A page's
 words are stripped of control characters before they are stored, so a
 title cannot send escape codes to a terminal.
 
