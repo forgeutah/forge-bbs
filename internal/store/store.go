@@ -97,6 +97,17 @@ CREATE TABLE IF NOT EXISTS chat_messages (
     created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS chat_room ON chat_messages(room, id);
+CREATE TABLE IF NOT EXISTS link_previews (
+    url         TEXT    PRIMARY KEY,
+    kind        TEXT    NOT NULL,
+    title       TEXT    NOT NULL DEFAULT '',
+    description TEXT    NOT NULL DEFAULT '',
+    site        TEXT    NOT NULL DEFAULT '',
+    image       TEXT    NOT NULL DEFAULT '',
+    image_w     INTEGER NOT NULL DEFAULT 0,
+    image_h     INTEGER NOT NULL DEFAULT 0,
+    fetched_at  INTEGER NOT NULL
+);
 `
 
 // seedBoards are created on first start. Meetup boards first, open boards after.
@@ -955,4 +966,84 @@ func (s *Store) ExpireChat(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	return res.RowsAffected()
+}
+
+// Kinds of link preview.
+const (
+	// PreviewImage is a link to a picture: Image is a copy of it.
+	PreviewImage = "image"
+	// PreviewPage is a link to a page that says what it is: a title, and
+	// often a description and a picture.
+	PreviewPage = "page"
+	// PreviewNone is a link that was looked at and has nothing to show, or
+	// could not be read. It is kept so the link is not fetched every time
+	// someone opens the post.
+	PreviewNone = "none"
+)
+
+// Preview is what was found at a link in a post. Previews are keyed on the
+// address alone, so a link posted twice is fetched once.
+type Preview struct {
+	URL  string
+	Kind string
+	// Title, Description and Site are set for a page. They are plain text.
+	Title       string
+	Description string
+	Site        string
+	// Image names the stored picture, in the preview package's directory:
+	// the picture itself for an image, the page's own picture for a page.
+	// Empty when there is none. ImageW and ImageH are its size in pixels.
+	Image     string
+	ImageW    int
+	ImageH    int
+	FetchedAt time.Time
+}
+
+// Previews returns what is known about each of the addresses. An address
+// nobody has fetched yet is not in the result.
+func (s *Store) Previews(ctx context.Context, urls []string) (map[string]*Preview, error) {
+	out := make(map[string]*Preview, len(urls))
+	// In batches, to stay well inside SQLite's limit on parameters.
+	for len(urls) > 0 {
+		n := min(len(urls), 200)
+		args := make([]any, n)
+		for i, u := range urls[:n] {
+			args[i] = u
+		}
+		urls = urls[n:]
+		rows, err := s.db.QueryContext(ctx, `SELECT url, kind, title, description, site, image, image_w, image_h, fetched_at
+			FROM link_previews WHERE url IN (?`+strings.Repeat(",?", n-1)+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var p Preview
+			var at int64
+			if err := rows.Scan(&p.URL, &p.Kind, &p.Title, &p.Description, &p.Site, &p.Image, &p.ImageW, &p.ImageH, &at); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			p.FetchedAt = time.Unix(at, 0)
+			out[p.URL] = &p
+		}
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// SavePreview records what was found at an address, replacing what was
+// known before. FetchedAt is set to now.
+func (s *Store) SavePreview(ctx context.Context, p *Preview) error {
+	_, err := s.db.ExecContext(ctx, `INSERT INTO link_previews (url, kind, title, description, site, image, image_w, image_h, fetched_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(url) DO UPDATE SET kind = excluded.kind, title = excluded.title, description = excluded.description,
+			site = excluded.site, image = excluded.image, image_w = excluded.image_w, image_h = excluded.image_h,
+			fetched_at = excluded.fetched_at`,
+		p.URL, p.Kind, p.Title, p.Description, p.Site, p.Image, p.ImageW, p.ImageH, s.now().Unix())
+	return err
 }

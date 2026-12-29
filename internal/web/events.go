@@ -104,7 +104,7 @@ type wireEvent struct {
 	Mine   bool   `json:"mine,omitempty"`
 }
 
-var kindNames = map[hub.Kind]string{hub.Chat: "chat", hub.Thread: "thread", hub.Presence: "presence", hub.Profile: "profile"}
+var kindNames = map[hub.Kind]string{hub.Chat: "chat", hub.Thread: "thread", hub.Presence: "presence", hub.Profile: "profile", hub.Preview: "preview"}
 
 // events is the live stream behind every page: one line per thing that
 // changed. It carries no content, only what to reload.

@@ -387,6 +387,7 @@ func (s *Server) apiThread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	posts, depth := forum.Tree(raw)
+	previews := s.cfg.Previews.ForPosts(ctx, posts)
 	out := wireThreadPage{
 		Thread:    toThread(t),
 		CanAccept: t.AuthorID == m.ID || m.IsAdmin(),
@@ -397,7 +398,7 @@ func (s *Server) apiThread(w http.ResponseWriter, r *http.Request) {
 	for i, p := range posts {
 		out.Posts = append(out.Posts, wirePost{
 			ID: p.ID, ParentID: p.ParentID, Author: p.AuthorHandle, AuthorHelps: p.AuthorHelps,
-			Body: p.Body, Blocks: append([]forum.Block{}, forum.Body(p.Body)...),
+			Body: p.Body, Blocks: append([]forum.Block{}, forum.Body(p.Body)...), Previews: toPreviews(previews[p.ID]),
 			Helpful: p.Helpful, MarkedByMe: p.MarkedByMe,
 			Depth: depth[i], Opening: i == 0, Answer: p.ID == t.AnswerPostID, Mine: p.AuthorID == m.ID,
 			CreatedAt: p.CreatedAt.Unix(),

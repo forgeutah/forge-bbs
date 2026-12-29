@@ -266,6 +266,10 @@ Palette, as in `internal/tui/styles.go`: backgrounds `#0B0E13`, `#11151C`,
   mentions, from the last 30 days: one row a post, grouped by board.
   Nothing is stored for them; they are read from the posts, and "new" is
   the same read mark threads already keep.
+- **Links show what they lead to.** A link to a picture shows the picture
+  under the post, and a link to a page shows a card with the page's title,
+  a line or two of what it says, and its picture. In posts and replies,
+  not in chat. See [Link previews](#link-previews).
 - **@ completes handles.** Type `@` in a post, a reply or chat and the
   first three matching members appear above the text, narrowing as you
   type. `tab` or `enter` picks one, the arrows choose, `esc` closes the
@@ -442,6 +446,69 @@ does in a browser shows up in another member's terminal at once.
 
 [deploy/WEB.md](deploy/WEB.md) is how to turn it on.
 
+## Link previews
+
+The first three links in a post or reply are looked at, and what is there
+is drawn under it. Links inside a ``` block are left alone.
+
+- **A link to a picture** (PNG, JPEG, GIF or WebP) shows the picture. A GIF
+  shows its first frame.
+- **A link to a page** shows a card: the site, the page's title, up to two
+  lines of its description, and its picture if it names one. These come
+  from the page's Open Graph and Twitter card tags, and its `<title>`.
+- **Anything else** (a PDF, a video, a page with no title, a link that does
+  not answer) stays a plain link.
+
+The server does the fetching, once per address, the first time a post with
+that link is opened. Nobody waits for it: the post is drawn at once and the
+preview appears when it is ready, in every open browser and terminal. A
+member's browser or terminal only ever talks to the BBS, so the site that
+was linked does not learn who read the post.
+
+**In the terminal** the pictures are real pictures where the terminal can
+draw them. Bubble Tea asks the terminal what it supports the first time a
+post with a picture is on screen, and uses the best of:
+
+| Terminal | How the picture is drawn |
+|---|---|
+| kitty, Ghostty | The Kitty graphics protocol |
+| iTerm2, WezTerm | iTerm2's inline images |
+| Others that report Sixel (foot, Windows Terminal, …) | Sixel |
+| Everything else | Colored half blocks: two pixels a cell |
+
+With half blocks a linked picture is still drawn, since it is big enough
+to make out, but a card is its words only. A picture is sent to a terminal
+once, the first time it is on screen, as a PNG the size it is drawn at.
+
+**What is kept.** `link_previews` in the database has one row per address:
+what kind of thing it is and the page's words. Pictures are files in
+`media/` in the data directory, each named by the SHA-256 of its bytes and
+served to members at `/media/<name>`. A stored picture is always a JPEG or
+PNG encoded here, at most 1200 pixels on its long side, never the bytes
+the other site sent. A link with nothing to show is remembered too, and
+tried again a day later if its post is opened. A preview is not refreshed
+once it exists. If `media/` is lost the posts still open, and each picture
+is fetched again when its post is.
+
+**What the fetcher will not do.** Members choose the addresses, so it must
+not be a way to reach things only the server can reach. It connects only
+to public addresses: loopback, private networks, link-local addresses
+(cloud metadata), and the tailnet's range are refused, checked on the
+address actually connected to, so a name that resolves to one of them, or
+a redirect to one, is refused as well. It speaks only http and https,
+follows five redirects, gives one address 15 seconds, reads the first 512
+KB of a page, and takes pictures up to 10 MB and 25 megapixels. A page's
+words are stripped of control characters before they are stored, so a
+title cannot send escape codes to a terminal.
+
+`FORGE_BBS_PREVIEWS=off` turns all of it off: nothing is fetched and links
+are links. `internal/preview` is the fetching and the pictures,
+`internal/tui/previews.go` the terminal side, and the `previews` list on
+each post in the API is what the mobile apps would draw (they do not yet).
+
+Not done: previews in chat, uploading a picture, video and animation, and
+a way for a member to turn pictures off for themselves.
+
 ## Versions and releases
 
 The BBS has one version, and it is a git tag. To move every part up:
@@ -496,7 +563,7 @@ deploy by hand, and [deploy/WEB.md](deploy/WEB.md) is the web front end.
 | Variable | Default | |
 | --- | --- | --- |
 | `FORGE_BBS_ADDR` | `127.0.0.1:23234` | Listen address. |
-| `FORGE_BBS_DATA_DIR` | `data` | Holds `bbs.db` and the SSH host key. Keep it on a persistent disk. |
+| `FORGE_BBS_DATA_DIR` | `data` | Holds `bbs.db`, the SSH host key, and `media/`, the pictures kept for link previews. Keep it on a persistent disk. |
 | `FORGE_BBS_SSH_CA` | | forge-proxy's SSH CA public key (`ssh-ed25519 AAAA…`), logged by the proxy at start as `ssh_ca_public_key`. Setting it puts forge-bbs behind the proxy's SSH bastion. Two keys separated by a comma are both trusted, for rotating the CA. |
 | `FORGE_BBS_PROXY_URL` | | How to reach forge-proxy, for example `http://forge-proxy:8080` over the tailnet. Required unless dev mode is on. |
 | `FORGE_BBS_PROXY_HOST` | | Sent as the Host header. Set it to forge-proxy's `AUTH_HOST` when the URL is a tailnet address. |
@@ -507,6 +574,7 @@ deploy by hand, and [deploy/WEB.md](deploy/WEB.md) is the web front end.
 | `FORGE_BBS_PROXY_PROTOCOL` | | `1` reads the client's address from a PROXY protocol header. Only behind a forwarder that sends one, and only if nothing else can reach the port: anyone who can connect directly could claim any address. |
 | `FORGE_BBS_COLORS` | | Full 24-bit color is sent to every client. Set to `auto` to let the server guess per client instead; over SSH that guess is usually 256 colors, which muddies the palette. |
 | `FORGE_BBS_INTRO` | | The login animation plays when a member connects, if their terminal is at least 79 by 17. Set to `off` to turn it off for everyone. Each member can turn it off for themselves in their profile. |
+| `FORGE_BBS_PREVIEWS` | | Links in posts are fetched and shown with a preview: see [Link previews](#link-previews). Set to `off` to fetch nothing and leave links as links. The pictures are kept in `media/` in the data directory. |
 | `FORGE_BBS_DEV` | | `1` turns authentication off and uses the SSH username as the identity. Refuses to start if the proxy settings are also set. Also serves the web front end on `127.0.0.1:23280`. |
 
 The web front end has its own settings, all unset by default, which leaves
@@ -524,6 +592,7 @@ internal/store      SQLite schema and queries
 internal/guard      failed-attempt counting and address bans
 internal/hub        live events and who is online
 internal/forum      what both front ends share: thread order, notification grouping, wordings
+internal/preview    link previews: fetching what a link leads to, and keeping its picture
 internal/tui        the Bubble Tea program: sign-in link, threads, chat, people
 internal/web        the browser front end: proxy sign-in, pages, live events; and the JSON API the mobile apps use
 deploy              runbook and web front end guide; systemd unit, env example, the deploy script

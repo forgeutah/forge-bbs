@@ -213,6 +213,34 @@ button.link:hover { text-decoration: underline; }
   scroll-margin-top: 3.5rem;
 }
 .post.answer { border-left-color: var(--green); }
+
+/* What a post's links lead to: a picture shown whole, or a card for a page. */
+.previews { display: grid; gap: 0.6rem; justify-items: start; margin: 0.6rem 0 0.2rem; }
+.shot { display: block; max-width: 100%; }
+.shot img {
+  display: block; max-width: 100%; width: auto; height: auto; max-height: 28rem;
+  border: 1px solid var(--line-2); border-radius: 2px; background: var(--ink-2);
+}
+.card {
+  display: flex; align-items: stretch; width: 100%; max-width: 38rem; min-height: 5.5rem;
+  color: var(--text); background: var(--ink-2);
+  border: 1px solid var(--line-2); border-left: 2px solid var(--dim); border-radius: 2px;
+  overflow: hidden;
+}
+.card:hover, .shot:hover img { border-color: var(--dim); }
+.card:hover { text-decoration: none; }
+.card img { flex: 0 0 9.5rem; width: 9.5rem; height: auto; min-height: 100%; object-fit: cover; background: var(--ink-3); }
+.card-text { display: flex; flex-direction: column; gap: 0.15rem; min-width: 0; padding: 0.5rem 0.75rem; }
+.card-site { color: var(--dim); font-size: 0.87rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.card-title { color: var(--white); font-weight: 700; overflow-wrap: anywhere; }
+.card:hover .card-title { text-decoration: underline; }
+.card-desc {
+  color: var(--dim); overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+@media (max-width: 34rem) {
+  .card img { flex-basis: 6rem; width: 6rem; }
+}
 .post:target { background: var(--ink-2); }
 .post.d1 { margin-left: 1.5rem; }
 .post.d2 { margin-left: 3rem; }

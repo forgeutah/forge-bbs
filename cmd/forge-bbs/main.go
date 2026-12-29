@@ -50,6 +50,7 @@ import (
 	"github.com/forgeutah/forge-bbs/internal/guard"
 	"github.com/forgeutah/forge-bbs/internal/hub"
 	"github.com/forgeutah/forge-bbs/internal/identity"
+	"github.com/forgeutah/forge-bbs/internal/preview"
 	"github.com/forgeutah/forge-bbs/internal/store"
 	"github.com/forgeutah/forge-bbs/internal/tui"
 	"github.com/forgeutah/forge-bbs/internal/web"
@@ -87,6 +88,11 @@ type config struct {
 	// Intro plays the login animation when a member connects. Members can
 	// turn it off for themselves; this turns it off for everyone.
 	Intro bool
+
+	// Previews fetches what the links in posts lead to and shows it under
+	// the post: a picture, or a page's title. FORGE_BBS_PREVIEWS=off
+	// leaves links as links and fetches nothing.
+	Previews bool
 
 	// AutoColor lets Bubble Tea guess each client's color depth. Off by
 	// default: SSH does not forward COLORTERM, so the guess is 256 colors
@@ -131,6 +137,7 @@ func loadConfig() (config, error) {
 		SSHCA:      strings.TrimSpace(os.Getenv("FORGE_BBS_SSH_CA")),
 		AutoColor:  os.Getenv("FORGE_BBS_COLORS") == "auto",
 		Intro:      os.Getenv("FORGE_BBS_INTRO") != "off",
+		Previews:   os.Getenv("FORGE_BBS_PREVIEWS") != "off",
 
 		LoginTimeout:  tui.DefaultLoginTimeout,
 		BanAfter:      3,
@@ -255,7 +262,7 @@ type server struct {
 
 // newServer wires the SSH server. It is separate from main so tests can run
 // a real server on a random port.
-func newServer(cfg config, st *store.Store, h *hub.Hub) (*server, error) {
+func newServer(cfg config, st *store.Store, h *hub.Hub, pv *preview.Service) (*server, error) {
 	// Behind the bastion every connection comes from forge-proxy, which has
 	// already checked the member's key: there is one caller to trust and
 	// nobody to ban. authority is nil in the other two modes.
@@ -325,7 +332,7 @@ func newServer(cfg config, st *store.Store, h *hub.Hub) (*server, error) {
 				return nil, err
 			}
 			bans.Clear(guard.Host(sess.RemoteAddr()))
-			app := tui.New(sess.Context(), st, h, member, width, height)
+			app := tui.New(sess.Context(), st, h, member, width, height).WithPreviews(pv)
 			unsubscribe := h.Subscribe(member.ID, member.Handle, func(e hub.Event) {
 				select {
 				case <-ready:
@@ -550,20 +557,30 @@ func main() {
 	}
 	defer st.Close()
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	h := hub.New()
-	srv, err := newServer(cfg, st, h)
+	// Link previews: what the links in posts lead to, fetched from here.
+	// Without them (pv is nil) a link is a link.
+	var pv *preview.Service
+	if cfg.Previews {
+		if pv, err = preview.New(st, filepath.Join(cfg.DataDir, "media")); err != nil {
+			log.Fatal(err)
+		}
+		pv.OnChange = func() { h.Publish(hub.Event{Kind: hub.Preview}) }
+		pv.Start(ctx)
+	}
+	srv, err := newServer(cfg, st, h, pv)
 	if err != nil {
 		log.Fatal(err)
 	}
 	var site *http.Server
 	if cfg.webOn() {
-		if site, err = newWeb(cfg, st, h); err != nil {
+		if site, err = newWeb(cfg, st, h, pv); err != nil {
 			log.Fatal(err)
 		}
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	// Chat is the fast lane: sweep out anything past its seven days.
 	go func() {

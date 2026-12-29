@@ -174,8 +174,12 @@ type wirePost struct {
 	AuthorHelps string `json:"author_helps"`
 	// Body is what was typed; Blocks is the same thing read into text, code,
 	// links and mentions.
-	Body       string        `json:"body"`
-	Blocks     []forum.Block `json:"blocks"`
+	Body   string        `json:"body"`
+	Blocks []forum.Block `json:"blocks"`
+	// Previews are what the post's first few links lead to, in the order
+	// written. A link that has not been looked at yet, or has nothing to
+	// show, is not here; a "preview" event says when to ask again.
+	Previews   []wirePreview `json:"previews"`
 	Helpful    int           `json:"helpful"`
 	MarkedByMe bool          `json:"marked_by_me"`
 	// Depth is how far the post is nested: 0 for the opening post, 1 for a
@@ -185,6 +189,41 @@ type wirePost struct {
 	Answer    bool  `json:"answer"`
 	Mine      bool  `json:"mine"`
 	CreatedAt int64 `json:"created_at"`
+}
+
+// wirePreview is what is behind a link in a post.
+type wirePreview struct {
+	URL string `json:"url"`
+	// Kind is "image" for a link to a picture and "page" for a page with a
+	// title. Title, Description and Site are set for a page.
+	Kind        string `json:"kind"`
+	Title       string `json:"title,omitempty"`
+	Description string `json:"description,omitempty"`
+	Site        string `json:"site,omitempty"`
+	// Image is the picture: the linked one for an image, the page's own
+	// for a page, which may have none.
+	Image *wireImage `json:"image,omitempty"`
+}
+
+// wireImage is a picture kept on this server. URL is a path on it, fetched
+// the way the API is. The picture is a JPEG or a PNG, at most 1200 pixels
+// on its long side, and never changes.
+type wireImage struct {
+	URL    string `json:"url"`
+	Width  int    `json:"width"`
+	Height int    `json:"height"`
+}
+
+func toPreviews(found []*store.Preview) []wirePreview {
+	out := make([]wirePreview, 0, len(found))
+	for _, p := range found {
+		w := wirePreview{URL: p.URL, Kind: p.Kind, Title: p.Title, Description: p.Description, Site: p.Site}
+		if p.Image != "" {
+			w.Image = &wireImage{URL: mediaPath(p.Image), Width: p.ImageW, Height: p.ImageH}
+		}
+		out = append(out, w)
+	}
+	return out
 }
 
 type wirePerson struct {

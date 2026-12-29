@@ -60,7 +60,7 @@ func TestWebAndSSHShareMembersAndLiveChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := hub.New()
-	srv, err := newServer(cfg, st, h)
+	srv, err := newServer(cfg, st, h, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestWebAndSSHShareMembersAndLiveChat(t *testing.T) {
 		t.Fatal(err)
 	}
 	go srv.Serve(ln)
-	site, err := newWeb(cfg, st, h)
+	site, err := newWeb(cfg, st, h, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

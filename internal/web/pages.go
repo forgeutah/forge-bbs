@@ -323,6 +323,35 @@ type postView struct {
 	Answer  bool
 	Mine    bool
 	Body    template.HTML
+	// Previews are what the post's links lead to: pictures, and pages
+	// that say what they are.
+	Previews []previewView
+}
+
+// previewView is a link preview as a page draws it.
+type previewView struct {
+	*store.Preview
+	// Picture is true when the link is to a picture, which is then shown
+	// whole. Otherwise it is a page, drawn as a card.
+	Picture bool
+	// Src is where the stored picture is served from. Empty without one.
+	Src string
+}
+
+// mediaPath is where a stored picture is served.
+func mediaPath(name string) string {
+	if name == "" {
+		return ""
+	}
+	return "/media/" + name
+}
+
+func previewViews(found []*store.Preview) []previewView {
+	out := make([]previewView, 0, len(found))
+	for _, p := range found {
+		out = append(out, previewView{Preview: p, Picture: p.Kind == store.PreviewImage, Src: mediaPath(p.Image)})
+	}
+	return out
 }
 
 type participant struct{ Handle, Helps string }
@@ -391,13 +420,14 @@ func (s *Server) showThread(w http.ResponseWriter, r *http.Request, status int, 
 		return
 	}
 	posts, depth := forum.Tree(raw)
+	previews := s.cfg.Previews.ForPosts(ctx, posts)
 	d := threadData{T: t, CanAccept: t.AuthorID == m.ID || m.IsAdmin(), Draft: draft, Error: problem}
 	seen := map[string]bool{}
 	for i, post := range posts {
 		d.Posts = append(d.Posts, postView{
 			Post: post, Depth: min(depth[i], maxDepth), Opening: i == 0,
 			Answer: post.ID == t.AnswerPostID, Mine: post.AuthorID == m.ID,
-			Body: renderBody(post.Body),
+			Body: renderBody(post.Body), Previews: previewViews(previews[post.ID]),
 		})
 		if !seen[post.AuthorHandle] {
 			seen[post.AuthorHandle] = true

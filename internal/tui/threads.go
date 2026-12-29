@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"image"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -54,6 +55,11 @@ type threadsView struct {
 	scroll int
 	// reserve is how many rows at the bottom the inline reply box is using.
 	reserve int
+
+	// previews are what the links in the open thread's posts lead to, by
+	// post, and pics the pictures among them, decoded, by name.
+	previews map[int64][]*store.Preview
+	pics     map[string]image.Image
 }
 
 func (t *threadsView) board() *store.Board {
@@ -774,6 +780,7 @@ const foldDepth = 4
 
 func (t *threadsView) closeThread() {
 	t.open, t.all, t.roots, t.posts, t.depth, t.folded = nil, nil, nil, nil, nil, nil
+	t.previews, t.pics = nil, nil
 }
 
 // subTree is threadTree for part of a thread: the post root and what is
@@ -833,6 +840,12 @@ func subTree(all []*store.Post, root int64, limit int) (posts []*store.Post, dep
 // layout renders the open thread into lines and records where each post
 // starts, so the selected post can be scrolled into view.
 func (t *threadsView) layout(a *App, w int) (lines []string, starts []int) {
+	lines, starts, _ = t.layoutShots(a, w)
+	return lines, starts
+}
+
+// layoutShots is layout, and also where the pictures in the thread go.
+func (t *threadsView) layoutShots(a *App, w int) (lines []string, starts []int, shots []shot) {
 	now := a.now()
 	inner := min(w-4, 100)
 	if len(t.roots) > 0 && len(t.posts) > 0 {
@@ -868,6 +881,18 @@ func (t *threadsView) layout(a *App, w int) (lines []string, starts []int) {
 		for _, l := range renderBody(p.Body, inner-len(indent)) {
 			lines = append(lines, mark+indent+l)
 		}
+		if list := t.previews[p.ID]; len(list) > 0 {
+			// The mark is two cells wide, whichever one it is.
+			more, placed := t.previewLines(a, list, inner-len(indent))
+			for _, s := range placed {
+				s.line += len(lines)
+				s.col += 2 + len(indent)
+				shots = append(shots, s)
+			}
+			for _, l := range more {
+				lines = append(lines, mark+indent+l)
+			}
+		}
 		if i < len(t.folded) && t.folded[i] > 0 {
 			more := sFlame.Render("▸ "+plural(t.folded[i], "more reply", "more replies")) + sDim.Render(" · enter to open")
 			lines = append(lines, mark+indent+"  "+more)
@@ -879,7 +904,7 @@ func (t *threadsView) layout(a *App, w int) (lines []string, starts []int) {
 			lines = append(lines, "")
 		}
 	}
-	return lines, starts
+	return lines, starts, shots
 }
 
 func (t *threadsView) dims(a *App) (mainW, railW, viewH int) {
@@ -939,9 +964,11 @@ func (t *threadsView) viewOpen(a *App) (string, []hint, string) {
 		between(" "+sDim.Render(th.BoardSlug+" › ")+sStrong.Render(th.Title), state+" ", mainW),
 		sLine.Render(strings.Repeat("─", mainW)),
 	}
-	lines, _ := t.layout(a, mainW)
+	lines, _, shots := t.layoutShots(a, mainW)
 	end := min(t.scroll+viewH, len(lines))
 	ml = append(ml, lines[min(t.scroll, len(lines)):end]...)
+	// The thread's lines start under the title and its rule.
+	a.shots = place(shots, bodyTop+2, t.scroll, mainW, max(end-t.scroll, 0))
 	for len(ml) < h-1 {
 		ml = append(ml, "")
 	}

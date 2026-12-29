@@ -133,7 +133,7 @@ func startServer(t *testing.T, cfg config) (addr string, st *store.Store) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := newServer(cfg, st, hub.New())
+	srv, err := newServer(cfg, st, hub.New(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
