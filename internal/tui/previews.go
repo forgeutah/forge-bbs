@@ -110,9 +110,10 @@ func (t *threadsView) previewLines(a *App, list []*store.Preview, w, maxRows int
 			if tw < 12 {
 				continue
 			}
+			// The title opens the page, for a terminal that follows links.
 			text := []string{sDim.Render(fit(p.Site, tw))}
 			for _, l := range clip(wrap(p.Title, tw), 2) {
-				text = append(text, sStrong.Render(l))
+				text = append(text, linkTo(sStrong, p.URL).Render(l))
 			}
 			for _, l := range clip(wrap(p.Description, tw), 2) {
 				text = append(text, sDim.Render(l))

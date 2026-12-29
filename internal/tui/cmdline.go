@@ -486,6 +486,20 @@ func (a *App) commands() []*command {
 	}
 	always := len(out)
 
+	// Copying a link is offered wherever the cursor is on a post that has
+	// one. Each link is an option, so the search lists them to pick from.
+	links := a.selectedLinks()
+	yank := add("Copy link", "yank y link", "y", func(arg string, _ bool) tea.Cmd { return a.copyLink(arg) })
+	switch {
+	case len(links) == 0:
+		yank.off = msgNoLinks
+	case len(links) > 1:
+		// Which one has to be said, so the search lists the links and not
+		// the bare command.
+		yank.arg, yank.need, yank.options = "link", true, links
+		yank.each = func(o string) string { return "Copy link " + o }
+	}
+
 	onList := a.tab == tabThreads && t.open == nil && !t.dir
 	n := add("New post", "new n", "n", func(string, bool) tea.Cmd { return t.update(a, keyOf('n')) })
 	if !onList || t.mode != viewBoard || t.board() == nil {

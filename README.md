@@ -279,6 +279,12 @@ Palette, as in `internal/tui/styles.go`: backgrounds `#0B0E13`, `#11151C`,
   first `esc` only takes the keyboard out of the text, as in vim, so `:w`
   can be typed to post it; `i` or `enter` goes back to writing. A second
   `esc` closes it, and the first says so if that would lose a draft.
+- **Links open from the terminal.** Every address in a post, and the title
+  of every preview card, is a hyperlink: a terminal that follows those
+  opens one on cmd-click or ctrl-click, however the address wrapped. `y`
+  copies the selected post's link to your clipboard, and asks which when
+  there are several. (The BBS cannot open a browser on your machine; both
+  of these are your terminal's doing, through OSC 8 and OSC 52.)
 - **@ completes handles.** Type `@` in a post, a reply or chat and the
   first three matching members appear above the text, narrowing as you
   type. `tab` or `enter` picks one, the arrows choose, `esc` closes the

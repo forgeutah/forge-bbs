@@ -414,6 +414,7 @@ func (a *App) helpView() (string, []hint, string) {
 		{"r", "reply to the selected reply; R replies to the original post (OP)"},
 		{"enter", "on \"N more replies\": step into the replies folded under it"},
 		{"+", "mark the selected reply helpful"},
+		{"y", "copy a link from the selected post (cmd-click or ctrl-click opens one)"},
 		{"h / l", "left and right: back out of a post or list, into one"},
 		{"m", "mark every post on this board read; M does every board"},
 		{"", ""},

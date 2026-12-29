@@ -243,6 +243,8 @@ func (t *threadsView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	switch key {
+	case "y":
+		return a.copyLink("")
 	case "j", "down":
 		t.moveCard(a, 1)
 	case "k", "up":
@@ -486,6 +488,8 @@ func (t *threadsView) updateOpen(a *App, msg tea.KeyPressMsg) tea.Cmd {
 			t.pi, t.scroll = min(1, len(t.posts)-1), 0
 			t.keepVisible(a)
 		}
+	case "y":
+		return a.copyLink("")
 	case "j", "down":
 		t.movePost(a, 1)
 	case "k", "up":
@@ -706,6 +710,9 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 	cols := [][]string{column(bl, bw, h), column(ll, lw, h)}
 
 	hints := []hint{{"j/k", "move"}, {"enter", "open"}, {"n", "new post"}, {"b", "all boards"}, {"m", "mark read"}}
+	if t.focus == focusList && len(a.selectedLinks()) > 0 {
+		hints = append(hints, hint{"y", "copy link"})
+	}
 	if t.focus == focusBoards {
 		hints = append(hints, hint{"space", "join/leave"})
 	} else {
@@ -946,7 +953,7 @@ func (t *threadsView) viewOpen(a *App) (string, []hint, string) {
 		if len(t.roots) > 0 {
 			back = "back up a level"
 		}
-		for _, k := range [][2]string{{"r", "reply to selected"}, {"R", "reply to original post (OP)"}, {"+", "mark helpful"}, {"h", back}} {
+		for _, k := range [][2]string{{"r", "reply to selected"}, {"R", "reply to original post (OP)"}, {"+", "mark helpful"}, {"y", "copy a link"}, {"h", back}} {
 			rl = append(rl, " "+sStrong.Render(k[0])+"  "+sText.Render(k[1]))
 		}
 		rl = append(rl, "", " "+sLabel.Render("IN THIS POST"))
@@ -964,6 +971,9 @@ func (t *threadsView) viewOpen(a *App) (string, []hint, string) {
 		cols = append(cols, column(rl, railW, h))
 	}
 	hints := []hint{{"j/k", "next reply"}, {"r", "reply to this"}, {"R", "reply to OP"}, {"+", "helpful"}, {"h", "back"}}
+	if len(a.selectedLinks()) > 0 {
+		hints = append(hints[:4:4], hint{"y", "copy link"}, hint{"h", "back"})
+	}
 	if n := t.foldedAt(); n > 0 {
 		hints = append([]hint{{"enter", "open " + plural(n, "more reply", "more replies")}}, hints...)
 	}
