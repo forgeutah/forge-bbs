@@ -148,3 +148,46 @@ func TestPreviewEventsReachThePage(t *testing.T) {
 		t.Fatalf("a preview event goes out as %q", kindNames[hub.Preview])
 	}
 }
+
+// The feed and a board show each post whole: what it says and what its
+// links lead to, under its title. Notifications stay rows.
+func TestListsShowEachPostWhole(t *testing.T) {
+	s := newSite(t)
+	pic := withPreviews(t, s)
+	var made, plain wireCreated
+	s.api(mia, "POST", "/api/v1/boards/general/threads", map[string]any{"title": "Links", "body": "a cat " + catLink + " for @sam <b>"}, &made)
+	s.api(mia, "POST", "/api/v1/boards/general/threads", map[string]any{"title": "Words", "body": "just words\n```\ncode here\n```"}, &plain)
+	s.api(sam, "POST", "/api/v1/threads/"+itoa(made.ID)+"/replies", map[string]any{"body": "a reply the list leaves out"}, nil)
+
+	for _, path := range []string{"/", "/b/general"} {
+		// (The cookie is what skipping the welcome page leaves behind.)
+		page := s.do(request("GET", path, mia, nil, map[string]string{"Cookie": welcomeCookie + "=1"})).Body.String()
+		if !strings.Contains(page, `<a class="row`) {
+			t.Fatalf("%s has no rows", path)
+		}
+		for _, want := range []string{
+			` href="/t/` + itoa(made.ID) + `">`,
+			`<div class="row-text"><div class="prose">a cat <a href="` + catLink + `"`,
+			`<a class="at" href="/u/sam">@sam</a> &lt;b&gt;`,
+			`<a class="shot" href="` + catLink + `" rel="noopener noreferrer nofollow"><img src="/media/` + pic + `"`,
+			`just words`, `<pre><code>code here</code></pre>`,
+			`data-live="thread preview"`,
+		} {
+			if !strings.Contains(page, want) {
+				t.Errorf("%s is missing %s", path, want)
+			}
+		}
+		if strings.Contains(page, "a reply the list leaves out") {
+			t.Errorf("%s shows a reply: the list is the posts", path)
+		}
+		// A link inside a post is not inside the link that opens the post.
+		head := page[strings.Index(page, `<a class="row`):]
+		if head = head[:strings.Index(head, "</a>")]; strings.Contains(head, "row-post") || strings.Contains(head, "<a href") {
+			t.Errorf("%s: the post's text is inside its title's link", path)
+		}
+	}
+	notes := s.get(mia, "/notifications").Body.String()
+	if !strings.Contains(notes, "Links") || strings.Contains(notes, "row-post") {
+		t.Error("notifications should be rows without the posts' text")
+	}
+}

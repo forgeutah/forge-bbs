@@ -430,6 +430,9 @@ does in a browser shows up in another member's terminal at once.
   post from these messages", people and profiles, `@` completion, and live
   updates. Each post has an address (`/t/12`), which the terminal cannot
   give you.
+- **Lists show posts whole.** As in the terminal, your feed and a board
+  show each post's text and what its links lead to under its title. A long
+  post fades out after about twelve lines; its title opens it.
 - **The terminal's keys work.** `j`/`k` move a cursor, `enter` opens,
   `1 2 3` switch tabs, `r`, `R`, `+`, `a`, `n`, `b`, `m`, `M`, `h`/`l`,
   `v` then `t`, `/`, `e` and `?` do what they do over SSH, and the bottom

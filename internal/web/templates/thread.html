@@ -19,24 +19,7 @@
       {{if .Helpful}}<span class="dim">· {{plural .Helpful "person" "people"}} found this helpful{{if .MarkedByMe}} <span class="green">(you)</span>{{end}}</span>{{end}}
     </header>
     {{.Body}}
-    {{if .Previews}}
-    <div class="previews">
-      {{range .Previews}}
-      {{if .Picture}}
-      <a class="shot" href="{{.URL}}" rel="noopener noreferrer nofollow"><img src="{{.Src}}" width="{{.ImageW}}" height="{{.ImageH}}" alt="Picture at {{.URL}}" loading="lazy"></a>
-      {{else}}
-      <a class="card" href="{{.URL}}" rel="noopener noreferrer nofollow">
-        {{if .Src}}<img src="{{.Src}}" width="{{.ImageW}}" height="{{.ImageH}}" alt="" loading="lazy">{{end}}
-        <span class="card-text">
-          <span class="card-site">{{.Site}}</span>
-          <span class="card-title">{{.Title}}</span>
-          {{if .Description}}<span class="card-desc">{{.Description}}</span>{{end}}
-        </span>
-      </a>
-      {{end}}
-      {{end}}
-    </div>
-    {{end}}
+    {{template "previews" .Previews}}
     <footer class="post-actions">
       {{if .Opening}}
       <a href="/t/{{$t.ID}}#reply" data-reply="">reply</a>

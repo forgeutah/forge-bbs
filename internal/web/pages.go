@@ -49,6 +49,32 @@ type row struct {
 	// of its notices are unread.
 	Group    string
 	GroupNew int
+	// Body is what the post says and Previews what its links lead to, for
+	// a list that shows each post whole: the feed and a board. Both are
+	// empty in notifications, where a row is news about a post.
+	Body     template.HTML
+	Previews []previewView
+}
+
+// cardRows are the rows of a list of posts, each with the post's text and
+// its previews.
+func (s *Server) cardRows(r *http.Request, list []*store.Thread, withBoard bool) []row {
+	// A card is its opening post, so that is whose links are looked up.
+	posts := make([]*store.Post, 0, len(list))
+	for _, t := range list {
+		posts = append(posts, &store.Post{ID: t.ID, Body: t.Body})
+	}
+	previews := s.cfg.Previews.ForPosts(r.Context(), posts)
+	rows := make([]row, 0, len(list))
+	for _, t := range list {
+		row := threadRow(t, withBoard)
+		if strings.TrimSpace(t.Body) != "" {
+			row.Body = renderBody(t.Body)
+		}
+		row.Previews = previewViews(previews[t.ID])
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 type listData struct {
@@ -117,9 +143,7 @@ func (s *Server) feed(w http.ResponseWriter, r *http.Request) {
 		Scope:  "feed",
 		Return: "/",
 	}
-	for _, t := range list {
-		d.Rows = append(d.Rows, threadRow(t, true))
-	}
+	d.Rows = s.cardRows(r, list, true)
 	p.Data = d
 	s.show(w, http.StatusOK, "list.html", p)
 }
@@ -192,9 +216,7 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		ScopeBoard: b.Slug,
 		Return:     "/b/" + b.Slug,
 	}
-	for _, t := range list {
-		d.Rows = append(d.Rows, threadRow(t, false))
-	}
+	d.Rows = s.cardRows(r, list, false)
 	p.Data = d
 	s.show(w, http.StatusOK, "list.html", p)
 }

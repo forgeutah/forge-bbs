@@ -173,6 +173,20 @@ button.link:hover { text-decoration: underline; }
 .row .ago { color: var(--dim); padding-left: 1rem; }
 .row .meta { grid-column: 2 / -1; color: var(--dim); overflow-wrap: anywhere; }
 
+/* A post in the feed or on a board is shown whole under its title: what it
+   says, and what its links lead to. A long one fades out after about
+   twelve lines; its title opens it. The fade is fixed that far from the
+   top, so a post that ends sooner is not touched by it. */
+.row-post { padding: 0 0.6rem 0.7rem calc(0.6rem + 1.65rem); }
+.row-text {
+  max-height: 19rem; overflow: hidden;
+  -webkit-mask-image: linear-gradient(#000 16rem, transparent 19rem);
+  mask-image: linear-gradient(#000 16rem, transparent 19rem);
+}
+.row-text .prose:first-child, .row-text pre:first-child { margin-top: 0; }
+.row-post .shot img { max-height: 20rem; }
+.rows li:has(.row.kcur) { background: var(--ink-2); }
+
 .mark::before { content: "·"; color: var(--dim); }
 .mark.new::before { content: "●"; color: var(--ember); }
 .mark.answered::before { content: "✓"; color: var(--green); }
