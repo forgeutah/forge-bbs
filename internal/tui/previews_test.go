@@ -280,3 +280,24 @@ func TestCardsInTheListHavePreviews(t *testing.T) {
 		t.Errorf("%d images on notifications", n)
 	}
 }
+
+// A member who connects sees the pictures on the list they land on, before
+// they have opened anything.
+func TestPreviewsAreThereOnArrival(t *testing.T) {
+	w, a, svc := previewWorld(t)
+	_ = a
+	// A second session for the same member, built the way the server
+	// builds one. They are past the welcome steps, so it opens on the list.
+	if err := w.st.SaveProfile(context.Background(), a.me.ID, store.Profile{Handle: a.me.Handle, Helps: "go"}); err != nil {
+		t.Fatal(err)
+	}
+	again := w.join(t, 1, "tomk").WithPreviews(svc)
+	again.Update(tea.WindowSizeMsg{Width: 110, Height: 40})
+	if again.profile != nil || again.threads.open != nil {
+		t.Fatalf("the session did not open on the list")
+	}
+	if n := len(again.View().Images); n != 2 {
+		t.Fatalf("%d images on arrival, want the cat and the blog's picture:\n%s", n, screen(again))
+	}
+	mustContain(t, again, "The Go Blog", "Go 1.26 is released")
+}

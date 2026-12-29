@@ -42,6 +42,9 @@ type shot struct {
 // WithPreviews gives the session link previews. Without it, links are text.
 func (a *App) WithPreviews(s *preview.Service) *App {
 	a.previews = s
+	// New has already loaded the list the session opens on, without them.
+	a.loadListPreviews()
+	a.threads.keepListVisible(a)
 	return a
 }
 

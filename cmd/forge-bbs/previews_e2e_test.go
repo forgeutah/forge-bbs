@@ -74,8 +74,9 @@ func previewServer(t *testing.T) (addr string) {
 	return ln.Addr().String()
 }
 
-// openPost signs in as a new member and opens the one post there is.
-func openPost(t *testing.T, addr string) *terminal {
+// arrive signs in as a new member and goes past the welcome steps, to the
+// list of posts, where the one post there is shows whole on its card.
+func arrive(t *testing.T, addr string) *terminal {
 	t.Helper()
 	client, err := dial(t, addr, "clint")
 	if err != nil {
@@ -85,8 +86,6 @@ func openPost(t *testing.T, addr string) *terminal {
 	term := openTerminal(t, client)
 	term.expect("Signed in as clint")
 	term.send("\x1b") // skip the welcome steps
-	term.expect("Sunset over Utah Lake")
-	term.send("l\r")
 	term.expect("from the trail")
 	return term
 }
@@ -112,9 +111,10 @@ func (term *terminal) until(want string) string {
 }
 
 // A terminal that speaks the Kitty graphics protocol gets the picture sent
-// through it, over SSH, the first time the post is on screen.
+// through it, over SSH, the first time the post is on screen: which is on
+// the list, before anything is opened.
 func TestKittyTerminalGetsThePictureOverSSH(t *testing.T) {
-	term := openPost(t, previewServer(t))
+	term := arrive(t, previewServer(t))
 
 	// With a picture to draw, the server asks the terminal what it can do:
 	// a Kitty graphics query among other things, ending with a request for
@@ -153,7 +153,7 @@ func TestKittyTerminalGetsThePictureOverSSH(t *testing.T) {
 // A terminal that says nothing about pictures still gets one, drawn with
 // half-block characters.
 func TestPlainTerminalGetsHalfBlocks(t *testing.T) {
-	term := openPost(t, previewServer(t))
+	term := arrive(t, previewServer(t))
 	term.until("\x1b[c")
 	// No answer. The server stops waiting after a second.
 	term.until("▀")
