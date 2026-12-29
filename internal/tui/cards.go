@@ -46,23 +46,23 @@ func (t *threadsView) cards(a *App, w int) (lines []string, starts []int, shots 
 		if here {
 			mark = sFlame.Render("▌") + " "
 		}
-		style := sText
-		if th.Unread || i == t.ti {
-			style = sStrong
-		}
 		meta := threadMeta(th)
 		if t.mode == viewFeed {
 			meta = th.BoardSlug + " · " + meta
 		}
-		// The time is when it was started, which is what the list is in
-		// order of.
+		// The title is always the brightest thing on its card: white and
+		// bold whether or not the post has been read, which the mark
+		// before it says. The time is when the post was started, which is
+		// what the list is in order of.
 		lines = append(lines,
-			mark+between(glyph(th)+" "+style.Render(th.Title), sDim.Render(ago(th.CreatedAt, now)+" "), w-2),
+			mark+between(glyph(th)+" "+sStrong.Render(th.Title), sDim.Render(ago(th.CreatedAt, now)+" "), w-2),
 			mark+"  "+sDim.Render(fit(meta, inner-2)))
 
 		// What it says, under the title and in line with it.
 		if strings.TrimSpace(th.Body) != "" {
-			body := renderBody(th.Body, inner-2)
+			// A step quieter than in the open post, and its @handles a
+			// step quieter too, so they stay lighter than the text.
+			body := renderBodyIn(th.Body, inner-2, sSoft, sText)
 			more := len(body) - cardBody
 			if more > 0 {
 				body = body[:cardBody]

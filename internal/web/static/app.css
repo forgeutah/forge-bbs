@@ -170,6 +170,11 @@ button.link:hover { text-decoration: underline; }
 .row:focus-visible { outline-offset: -2px; }
 .row .title { overflow-wrap: anywhere; }
 .row.unread .title { color: var(--white); font-weight: 700; }
+/* On a list of whole posts the title is the brightest and largest thing on
+   its card, read or not: the mark before it says which. In notifications a
+   row has nothing under it, and there bold still means new. */
+.cards .row .title { color: var(--white); font-weight: 700; font-size: 1.12rem; line-height: 1.35; }
+.cards .row { align-items: baseline; }
 .row .ago { color: var(--dim); padding-left: 1rem; }
 .row .meta { grid-column: 2 / -1; color: var(--dim); overflow-wrap: anywhere; }
 
