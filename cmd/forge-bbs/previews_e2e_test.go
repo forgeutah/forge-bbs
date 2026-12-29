@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"image"
 	"image/color"
 	"image/png"
@@ -157,4 +158,31 @@ func TestPlainTerminalGetsHalfBlocks(t *testing.T) {
 	term.until("\x1b[c")
 	// No answer. The server stops waiting after a second.
 	term.until("▀")
+}
+
+// Getting to a link from a terminal: the address goes over SSH as a
+// hyperlink the terminal can open on a click, and y sends it to the
+// member's clipboard.
+func TestLinksCrossSSH(t *testing.T) {
+	const link = "https://pics.example/sunset.png"
+	term := arrive(t, previewServer(t))
+	// The post's text is on screen by now, the address in it.
+	raw := term.seen.String()
+	at := strings.Index(raw, "\x1b]8;")
+	if at < 0 {
+		t.Fatalf("no hyperlink was sent; the screen was:\n%q", raw[:min(len(raw), 600)])
+	}
+	if got := raw[at:min(at+120, len(raw))]; !strings.Contains(got, ";"+link+"\x07") && !strings.Contains(got, ";"+link+"\x1b\\") {
+		t.Fatalf("the address is not sent as a hyperlink to itself: %q", got)
+	}
+	if !strings.Contains(raw[at:], "\x1b]8;;") {
+		t.Fatal("the hyperlink is never closed")
+	}
+
+	// Onto the list, onto the post, and y.
+	term.send("ly")
+	term.until("\x1b]52;c;")
+	want := base64.StdEncoding.EncodeToString([]byte(link))
+	term.until(want)
+	term.expect("copied · " + link)
 }

@@ -160,9 +160,7 @@ func renderBodyIn(body string, w int, base, at lipgloss.Style) []string {
 			out = append(out, sCode.Render(fit(" "+line, w)))
 			continue
 		}
-		for _, l := range wrap(raw, w) {
-			out = append(out, textLineIn(l, base, at))
-		}
+		out = append(out, linkLines(raw, wrap(raw, w), base, at)...)
 	}
 	return out
 }

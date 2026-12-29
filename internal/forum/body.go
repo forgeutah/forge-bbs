@@ -129,6 +129,13 @@ const MaxPreviews = 3
 // written and each one once. A link inside a code block is left alone:
 // that is an example, not somewhere the writer is sending people.
 func Links(body string) []string {
+	all := AllLinks(body)
+	return all[:min(len(all), MaxPreviews)]
+}
+
+// AllLinks returns every address in a post, in the order written and each
+// one once, leaving out the ones inside code blocks.
+func AllLinks(body string) []string {
 	var out []string
 	seen := map[string]bool{}
 	for _, b := range Body(body) {
@@ -138,9 +145,6 @@ func Links(body string) []string {
 			}
 			seen[sp.Target] = true
 			out = append(out, sp.Target)
-			if len(out) == MaxPreviews {
-				return out
-			}
 		}
 	}
 	return out
