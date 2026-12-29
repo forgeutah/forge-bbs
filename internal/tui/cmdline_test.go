@@ -215,19 +215,11 @@ func TestCommandLineMovesTheCursorAndActsOnPosts(t *testing.T) {
 	}
 	press(mia, ":", "$", "enter", ":", "helpful", "enter")
 	flashed(t, mia, msgMarkOwn)
-	press(mia, ":", "accept", "enter")
-	flashed(t, mia, msgNotYours)
 	press(mia, "ctrl+k")
-	if s := screen(mia); strings.Contains(s, "Accept the selected reply") {
+	if s := screen(mia); strings.Contains(s, "Mark the selected reply helpful") {
 		t.Fatalf("the search offers what this member cannot do:\n%s", s)
 	}
 	press(mia, "esc")
-
-	// The author can.
-	press(tom, "enter", ":", "$", "enter", ":", "accept", "enter")
-	if !tom.threads.open.Answered() {
-		t.Fatalf("tom's :accept did not take: %q", tom.flash)
-	}
 
 	// :join and :leave are the board on screen.
 	press(mia, ":", "b ai", "enter", ":", "join", "enter")

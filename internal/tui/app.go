@@ -416,7 +416,6 @@ func (a *App) helpView() (string, []hint, string) {
 		{"+", "mark the selected reply helpful"},
 		{"h / l", "left and right: back out of a post or list, into one"},
 		{"m", "mark every post on this board read; M does every board"},
-		{"a", "accept the selected reply as the answer (your posts)"},
 		{"", ""},
 		{"chat", ""},
 		{"enter", "send; esc leaves the input so the keys below work"},

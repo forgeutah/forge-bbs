@@ -43,7 +43,6 @@ func (s *Server) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/threads/{id}", s.apiThread)
 	mux.HandleFunc("POST /api/v1/threads/{id}/replies", s.apiReply)
 	mux.HandleFunc("POST /api/v1/threads/{id}/helpful", s.apiHelpful)
-	mux.HandleFunc("POST /api/v1/threads/{id}/answer", s.apiAnswer)
 	mux.HandleFunc("GET /api/v1/chat", s.apiRooms)
 	mux.HandleFunc("GET /api/v1/chat/{room}", s.apiChat)
 	mux.HandleFunc("POST /api/v1/chat/{room}", s.apiSay)
@@ -389,10 +388,9 @@ func (s *Server) apiThread(w http.ResponseWriter, r *http.Request) {
 	posts, depth := forum.Tree(raw)
 	previews := s.cfg.Previews.ForPosts(ctx, posts)
 	out := wireThreadPage{
-		Thread:    toThread(t),
-		CanAccept: t.AuthorID == m.ID || m.IsAdmin(),
-		Posts:     []wirePost{},
-		People:    []wirePerson{},
+		Thread: toThread(t),
+		Posts:  []wirePost{},
+		People: []wirePerson{},
 	}
 	seen := map[string]bool{}
 	for i, p := range posts {
@@ -400,7 +398,7 @@ func (s *Server) apiThread(w http.ResponseWriter, r *http.Request) {
 			ID: p.ID, ParentID: p.ParentID, Author: p.AuthorHandle, AuthorHelps: p.AuthorHelps,
 			Body: p.Body, Blocks: append([]forum.Block{}, forum.Body(p.Body)...), Previews: toPreviews(previews[p.ID]),
 			Helpful: p.Helpful, MarkedByMe: p.MarkedByMe,
-			Depth: depth[i], Opening: i == 0, Answer: p.ID == t.AnswerPostID, Mine: p.AuthorID == m.ID,
+			Depth: depth[i], Opening: i == 0, Mine: p.AuthorID == m.ID,
 			CreatedAt: p.CreatedAt.Unix(),
 		})
 		if !seen[p.AuthorHandle] {
@@ -475,12 +473,6 @@ func (s *Server) apiReply(w http.ResponseWriter, r *http.Request) {
 func (s *Server) apiHelpful(w http.ResponseWriter, r *http.Request) {
 	s.apiOnPost(w, r, func(t *store.Thread, postID int64, m *store.Member) error {
 		return s.st.ToggleHelpful(r.Context(), postID, m.ID)
-	})
-}
-
-func (s *Server) apiAnswer(w http.ResponseWriter, r *http.Request) {
-	s.apiOnPost(w, r, func(t *store.Thread, postID int64, m *store.Member) error {
-		return s.st.SetAnswer(r.Context(), t.ID, postID, m)
 	})
 }
 

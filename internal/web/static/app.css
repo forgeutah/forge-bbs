@@ -193,7 +193,6 @@ button.link:hover { text-decoration: underline; }
 
 .mark::before { content: "·"; color: var(--dim); }
 .mark.new::before { content: "●"; color: var(--ember); }
-.mark.answered::before { content: "✓"; color: var(--green); }
 .mark.question::before { content: "?"; color: var(--amber); }
 .mark.show::before { content: "◆"; color: var(--cyan); }
 
@@ -234,7 +233,6 @@ button.link:hover { text-decoration: underline; }
 .post-title { font-size: 1.3rem; line-height: 1.3; margin: 0.3rem 0 0.5rem; }
 .post:first-child { border-top: 0; padding-top: 0.2rem; }
 .state { margin: 0.9rem 0 0.4rem; padding-left: calc(0.75rem + 3px); }
-.post.answer { border-left-color: var(--green); }
 
 /* What a post's links lead to: a picture shown whole, or a card for a page. */
 .previews { display: grid; gap: 0.6rem; justify-items: start; margin: 0.6rem 0 0.2rem; }

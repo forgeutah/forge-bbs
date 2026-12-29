@@ -538,7 +538,6 @@
     // ---- what the keys do, by name, so the command line can do it too
 
     var MARK_OWN = "you cannot mark your own post helpful";
-    var NOT_YOURS = "only the person who wrote the post can accept an answer, and not the opening post";
     var NO_BOARD = "a post starts on a board: pick one on the left, then n";
 
     function newPost() {
@@ -549,7 +548,6 @@
     function reply(cur) { var a = cur && $("a[data-reply]", cur); if (a) a.click(); }
     function replyOP() { var a = $("#posts a[data-reply]"); if (a) a.click(); }
     function helpful(cur) { if (!submit(cur && $('form[action$="/helpful"]', cur))) say(MARK_OWN); }
-    function accept(cur) { if (!submit(cur && $('form[action$="/answer"]', cur))) say(NOT_YOURS); }
     function type() { var box = $("#say-body"); if (box) box.focus(); }
     function select() {
       var all = boxes();
@@ -601,7 +599,7 @@
       else switch (screen) {
         case "list": h = [["j/k", "move"], ["enter", "open"], ["n", "new post"], ["b", "all boards"], ["m", "mark read"], ["h", "your boards"], ["?", "help"]]; break;
         case "boards": h = [["j/k", "move"], ["space", "join or leave"], ["enter", "open board"], ["m", "mark read"], ["q", "back"]]; break;
-        case "thread": h = [["j/k", "next reply"], ["r", "reply to this"], ["R", "reply to OP"], ["+", "helpful"], ["a", "accept answer"], ["h", "back"]]; break;
+        case "thread": h = [["j/k", "next reply"], ["r", "reply to this"], ["R", "reply to OP"], ["+", "helpful"], ["h", "back"]]; break;
         case "chat": h = selecting()
           ? [["k/j", "grow/shrink"], ["t", "to post"], ["esc", "cancel"]]
           : [["enter", "type"], ["j/k", "rooms"], ["v", "select"], ["1 3", "tabs"], ["?", "help"]]; break;
@@ -639,7 +637,6 @@
       ["+", "mark the selected reply helpful"],
       ["h / l", "left and right: back out of a post or list, into one"],
       ["m", "mark every post on this board read; M does every board"],
-      ["a", "accept the selected reply as the answer (your posts)"],
       [mod + "+enter", "post what you are writing (ctrl+s too); esc leaves the box"],
       ["chat"],
       ["enter", "send; esc leaves the input so the keys below work"],
@@ -746,8 +743,6 @@
           add("Reply to the original post", "op R", "R", replyOP);
           add("Mark the selected reply helpful, or take it back", "helpful", "+", function () { helpful(cur); },
             cur && $('form[action$="/helpful"]', cur) ? null : off(MARK_OWN));
-          add("Accept the selected reply as the answer, or take it back", "accept answer", "a", function () { accept(cur); },
-            cur && $('form[action$="/answer"]', cur) ? null : off(NOT_YOURS));
           break;
         case "chat":
           add("Type a message", "i", "enter", type);
@@ -1124,7 +1119,6 @@
           case "thread r": reply(cur); break;
           case "thread R": replyOP(); break;
           case "thread +": case "thread =": helpful(cur); break;
-          case "thread a": accept(cur); break;
           case "thread q": case "thread Escape": case "thread h":
           case "thread ArrowLeft": case "thread Backspace": back(); break;
 

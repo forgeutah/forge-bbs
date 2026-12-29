@@ -111,7 +111,6 @@ func (s *Server) Handler() http.Handler {
 	member.HandleFunc("GET /t/{id}", s.thread)
 	member.HandleFunc("POST /t/{id}/reply", s.reply)
 	member.HandleFunc("POST /t/{id}/helpful", s.helpful)
-	member.HandleFunc("POST /t/{id}/answer", s.answer)
 	member.HandleFunc("GET /chat", s.chat)
 	member.HandleFunc("GET /chat/{room}", s.chat)
 	member.HandleFunc("POST /chat/{room}", s.say)

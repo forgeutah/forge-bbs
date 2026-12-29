@@ -195,10 +195,8 @@ func partStarts(s, q string) bool {
 func ThreadMeta(t *store.Thread) string {
 	parts := []string{"@" + t.AuthorHandle}
 	switch {
-	case t.Answered():
-		parts = append(parts, "answered")
 	case t.Kind == store.KindQuestion:
-		parts = append(parts, "needs an answer")
+		parts = append(parts, "question")
 	case t.Kind == store.KindShow:
 		parts = append(parts, "show-and-tell")
 	}

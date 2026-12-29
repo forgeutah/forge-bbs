@@ -62,6 +62,8 @@ CREATE TABLE IF NOT EXISTS threads (
     author_id      INTEGER NOT NULL REFERENCES members(id),
     title          TEXT    NOT NULL,
     kind           TEXT    NOT NULL DEFAULT 'discussion',
+    -- answer_post_id held the reply accepted as a question's answer, until
+    -- accepting answers was taken out. Nothing reads or writes it now.
     answer_post_id INTEGER,
     created_at     INTEGER NOT NULL,
     last_post_at   INTEGER NOT NULL,
@@ -551,7 +553,6 @@ type Thread struct {
 	AuthorHandle string
 	Title        string
 	Kind         string
-	AnswerPostID int64
 	Replies      int
 	Unread       bool
 	CreatedAt    time.Time
@@ -561,10 +562,7 @@ type Thread struct {
 	Body string
 }
 
-// Answered reports whether a reply has been accepted as the answer.
-func (t *Thread) Answered() bool { return t.AnswerPostID != 0 }
-
-const threadSelect = `SELECT t.id, t.board_id, b.slug, t.author_id, m.handle, t.title, t.kind, COALESCE(t.answer_post_id, 0),
+const threadSelect = `SELECT t.id, t.board_id, b.slug, t.author_id, m.handle, t.title, t.kind,
 	(SELECT COUNT(*) FROM posts p WHERE p.thread_id = t.id) - 1,
 	COALESCE(r.last_post_id, 0) < t.last_post_id, t.created_at, t.last_post_at, t.last_post_id,
 	COALESCE((SELECT p.body FROM posts p WHERE p.thread_id = t.id ORDER BY p.id LIMIT 1), '')
@@ -574,7 +572,7 @@ const threadSelect = `SELECT t.id, t.board_id, b.slug, t.author_id, m.handle, t.
 func scanThread(r scanner) (*Thread, error) {
 	var t Thread
 	var created, last int64
-	if err := r.Scan(&t.ID, &t.BoardID, &t.BoardSlug, &t.AuthorID, &t.AuthorHandle, &t.Title, &t.Kind, &t.AnswerPostID,
+	if err := r.Scan(&t.ID, &t.BoardID, &t.BoardSlug, &t.AuthorID, &t.AuthorHandle, &t.Title, &t.Kind,
 		&t.Replies, &t.Unread, &created, &last, &t.LastPostID, &t.Body); err != nil {
 		return nil, err
 	}
@@ -877,33 +875,6 @@ func (s *Store) ToggleHelpful(ctx context.Context, postID, memberID int64) error
 		return nil
 	}
 	_, err = s.db.ExecContext(ctx, `INSERT INTO post_helpful (post_id, member_id) VALUES (?, ?)`, postID, memberID)
-	return err
-}
-
-// ErrNotYours is returned when someone other than the thread's author (or an
-// admin) tries to accept an answer.
-var ErrNotYours = errors.New("only the person who wrote the post can accept an answer")
-
-// SetAnswer accepts postID as the thread's answer, or clears it when the same
-// post is accepted twice.
-func (s *Store) SetAnswer(ctx context.Context, threadID, postID int64, by *Member) error {
-	var author, current, first int64
-	if err := s.db.QueryRowContext(ctx, `SELECT author_id, COALESCE(answer_post_id, 0), (SELECT MIN(id) FROM posts WHERE thread_id = threads.id) FROM threads WHERE id = ?`, threadID).
-		Scan(&author, &current, &first); err != nil {
-		return err
-	}
-	if author != by.ID && !by.IsAdmin() {
-		return ErrNotYours
-	}
-	if postID == first {
-		return errors.New("pick a reply, not the opening post")
-	}
-	if current == postID {
-		_, err := s.db.ExecContext(ctx, `UPDATE threads SET answer_post_id = NULL WHERE id = ?`, threadID)
-		return err
-	}
-	_, err := s.db.ExecContext(ctx, `UPDATE threads SET answer_post_id = ? WHERE id = ? AND EXISTS(SELECT 1 FROM posts WHERE id = ? AND thread_id = ?)`,
-		postID, threadID, postID, threadID)
 	return err
 }
 

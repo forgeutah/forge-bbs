@@ -102,18 +102,20 @@ type wireBoards struct {
 
 // wireThread is a thread as a list shows it.
 type wireThread struct {
-	ID       int64  `json:"id"`
-	Board    string `json:"board"`
-	Title    string `json:"title"`
-	Kind     string `json:"kind"` // discussion, question or show
-	Author   string `json:"author"`
-	Replies  int    `json:"replies"`
-	Unread   bool   `json:"unread"`
-	Answered bool   `json:"answered"`
-	// Mark is the one thing a list says about it first: new, answered,
-	// question, show or plain.
+	ID      int64  `json:"id"`
+	Board   string `json:"board"`
+	Title   string `json:"title"`
+	Kind    string `json:"kind"` // discussion, question or show
+	Author  string `json:"author"`
+	Replies int    `json:"replies"`
+	Unread  bool   `json:"unread"`
+	// Answered is always false. Accepting an answer was taken out; the
+	// field stays so that apps built before that still read a thread.
+	Answered bool `json:"answered"`
+	// Mark is the one thing a list says about it first: new, question,
+	// show or plain.
 	Mark string `json:"mark"`
-	// Meta is the line under the title, "@mia · needs an answer · 3 replies".
+	// Meta is the line under the title, "@mia · question · 3 replies".
 	Meta       string `json:"meta"`
 	CreatedAt  int64  `json:"created_at"`
 	LastPostAt int64  `json:"last_post_at"`
@@ -122,7 +124,7 @@ type wireThread struct {
 func toThread(t *store.Thread) wireThread {
 	return wireThread{
 		ID: t.ID, Board: t.BoardSlug, Title: t.Title, Kind: t.Kind, Author: t.AuthorHandle,
-		Replies: t.Replies, Unread: t.Unread, Answered: t.Answered(),
+		Replies: t.Replies, Unread: t.Unread,
 		Mark: mark(t), Meta: forum.ThreadMeta(t),
 		CreatedAt: t.CreatedAt.Unix(), LastPostAt: t.LastPostAt.Unix(),
 	}
@@ -184,8 +186,9 @@ type wirePost struct {
 	MarkedByMe bool          `json:"marked_by_me"`
 	// Depth is how far the post is nested: 0 for the opening post, 1 for a
 	// reply to the thread, and so on. It is not capped.
-	Depth     int   `json:"depth"`
-	Opening   bool  `json:"opening"`
+	Depth   int  `json:"depth"`
+	Opening bool `json:"opening"`
+	// Answer is always false: see wireThread.Answered.
 	Answer    bool  `json:"answer"`
 	Mine      bool  `json:"mine"`
 	CreatedAt int64 `json:"created_at"`
@@ -234,7 +237,8 @@ type wirePerson struct {
 // wireThreadPage is a thread with its posts in reading order.
 type wireThreadPage struct {
 	Thread wireThread `json:"thread"`
-	// CanAccept says whether this member may accept an answer here.
+	// CanAccept is always false, and kept for the same reason as a
+	// thread's Answered.
 	CanAccept bool         `json:"can_accept"`
 	Posts     []wirePost   `json:"posts"`
 	People    []wirePerson `json:"people"`

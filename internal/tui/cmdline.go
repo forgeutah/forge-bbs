@@ -64,11 +64,10 @@ type cmdLine struct {
 }
 
 const (
-	msgMarkOwn  = "you cannot mark your own post helpful"
-	msgNotYours = "only the person who wrote the post can accept an answer, and not the opening post"
-	msgNoBoard  = "a post starts on a board: open the board first"
-	msgBusy     = "finish what you are writing first: :w saves it, :q! leaves it"
-	msgUnsaved  = "E37: No write since last change (add ! to override)"
+	msgMarkOwn = "you cannot mark your own post helpful"
+	msgNoBoard = "a post starts on a board: open the board first"
+	msgBusy    = "finish what you are writing first: :w saves it, :q! leaves it"
+	msgUnsaved = "E37: No write since last change (add ! to override)"
 )
 
 // sgrPanel is the ground the command list sits on (ink-2).
@@ -501,10 +500,6 @@ func (a *App) commands() []*command {
 		h := add("Mark the selected reply helpful, or take it back", "helpful", "+", func(string, bool) tea.Cmd { return t.updateOpen(a, keyOf('+')) })
 		if p == nil || p.AuthorID == a.me.ID {
 			h.off = msgMarkOwn
-		}
-		ans := add("Accept the selected reply as the answer, or take it back", "accept answer", "a", func(string, bool) tea.Cmd { return t.updateOpen(a, keyOf('a')) })
-		if p == nil || len(t.all) == 0 || p.ID == t.all[0].ID || (t.open.AuthorID != a.me.ID && !a.me.IsAdmin()) {
-			ans.off = msgNotYours
 		}
 	case a.tab == tabChat:
 		add("Type a message", "i", "enter", func(string, bool) tea.Cmd { return ch.focus() })
