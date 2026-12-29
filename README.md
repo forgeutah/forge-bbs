@@ -275,6 +275,10 @@ Palette, as in `internal/tui/styles.go`: backgrounds `#0B0E13`, `#11151C`,
   under the post, and a link to a page shows a card with the page's title,
   a line or two of what it says, and its picture. In posts and replies,
   not in chat. See [Link previews](#link-previews).
+- **esc stops typing before it discards.** In a new post or a reply, the
+  first `esc` only takes the keyboard out of the text, as in vim, so `:w`
+  can be typed to post it; `i` or `enter` goes back to writing. A second
+  `esc` closes it, and the first says so if that would lose a draft.
 - **@ completes handles.** Type `@` in a post, a reply or chat and the
   first three matching members appear above the text, narrowing as you
   type. `tab` or `enter` picks one, the arrows choose, `esc` closes the
