@@ -27,6 +27,11 @@ type composer struct {
 	onBody    bool
 	// at completes @handles in the body.
 	at mention
+	// paused is true after esc: the draft is still here but no text box
+	// has the keyboard, so ":" opens the command line (":w" posts it) and
+	// a second esc discards it. Any of the keys that start typing in vim
+	// goes back to writing.
+	paused bool
 }
 
 func newBody(a *App, value string) textarea.Model {
@@ -67,6 +72,11 @@ func newReplyComposer(a *App, th *store.Thread, to *store.Post) *composer {
 func (c *composer) rows() int { return replyRows + 2 }
 
 func (c *composer) focus() tea.Cmd {
+	if c.paused {
+		c.title.Blur()
+		c.body.Blur()
+		return nil
+	}
 	if c.onBody {
 		c.title.Blur()
 		return c.body.Focus()
@@ -99,7 +109,54 @@ func (c *composer) passthrough(a *App, msg tea.Msg) tea.Cmd {
 	return cmd
 }
 
+// dirty says whether anything has been typed.
+func (c *composer) dirty() bool {
+	return strings.TrimSpace(c.title.Value()) != "" || strings.TrimSpace(c.body.Value()) != ""
+}
+
+// discard closes the composer, saying so when that lost something.
+func (c *composer) discard(a *App) {
+	lost := c.dirty()
+	a.closeCompose()
+	if lost {
+		a.say("draft discarded")
+	}
+}
+
+// updatePaused is the keys after esc, while no text box has the keyboard.
+func (c *composer) updatePaused(a *App, msg tea.KeyPressMsg) tea.Cmd {
+	switch msg.String() {
+	case "esc":
+		c.discard(a)
+		return nil
+	case ":":
+		return a.openLine(true, "")
+	case "ctrl+s":
+		return c.submit(a)
+	case "ctrl+t":
+		if !c.reply {
+			c.kind = (c.kind + 1) % len(store.Kinds)
+		}
+		return nil
+	case "tab", "shift+tab":
+		if !c.reply {
+			c.onBody = !c.onBody
+		}
+		c.paused = false
+		return c.focus()
+	case "i", "a", "o", "enter":
+		c.paused = false
+		return c.focus()
+	}
+	// Anything else is left alone: a stray letter must not land in the
+	// draft, and must not lose it.
+	return nil
+}
+
 func (c *composer) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
+	if c.paused {
+		return c.updatePaused(a, msg)
+	}
 	if c.onBody {
 		// While the list of @matches is open it takes tab, enter, the
 		// arrows and esc, so esc closes the list and keeps the draft.
@@ -112,9 +169,15 @@ func (c *composer) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 	}
 	switch msg.String() {
 	case "esc":
-		a.closeCompose()
-		a.say("draft discarded")
-		return nil
+		// The first esc only stops the typing, as in vim, so that ":w"
+		// can be typed. Leaving takes a second one.
+		c.paused = true
+		if c.dirty() {
+			a.say("not posted yet · :w posts it · esc again discards your draft · i keeps writing")
+		} else {
+			a.say("esc again closes this · i keeps writing")
+		}
+		return c.focus()
 	case "ctrl+s":
 		return c.submit(a)
 	case "ctrl+t":
@@ -199,6 +262,15 @@ func (c *composer) submit(a *App) tea.Cmd {
 	return nil
 }
 
+// pausedHints are the keys after esc. word is what saving does here.
+func (c *composer) pausedHints(word string) []hint {
+	leave := hint{"esc", "close"}
+	if c.dirty() {
+		leave = hint{"esc", "discard draft"}
+	}
+	return []hint{{":w", word}, {"i", "keep writing"}, leave}
+}
+
 func (c *composer) replyLabel() string {
 	if c.to != nil {
 		return "reply to @" + c.to.AuthorHandle + " ›"
@@ -211,7 +283,10 @@ func (c *composer) view(a *App) (string, []hint, string) {
 		// The thread stays on screen; the reply box sits under it.
 		thread, _, where := a.threads.viewOpen(a)
 		label := " " + sFlame.Render(c.replyLabel())
-		note, hints := sDim.Render(" markdown · ``` for code · @ names someone"), []hint{{"ctrl+s", "send"}, {"esc", "discard"}}
+		note, hints := sDim.Render(" markdown · ``` for code · @ names someone"), []hint{{"ctrl+s", "send"}, {"esc", "stop typing"}}
+		if c.paused {
+			hints = c.pausedHints("send")
+		}
 		if c.at.open() {
 			// The matches take the note's place, right above the text.
 			note, hints = "  "+c.at.bar(a.w-ansi.StringWidth(label)-3), c.at.hints()
@@ -251,9 +326,12 @@ func (c *composer) view(a *App) (string, []hint, string) {
 	for _, l := range strings.Split(c.body.View(), "\n") {
 		lines = append(lines, "  "+l)
 	}
-	hints := []hint{{"ctrl+s", "post"}, {"esc", "discard"}}
+	hints := []hint{{"ctrl+s", "post"}, {"esc", "stop typing"}}
 	if !c.reply {
 		hints = append([]hint{{"tab", "title/body"}, {"ctrl+t", "kind"}}, hints...)
+	}
+	if c.paused {
+		hints = c.pausedHints("post")
 	}
 	if c.onBody && c.at.open() {
 		hints = c.at.hints()

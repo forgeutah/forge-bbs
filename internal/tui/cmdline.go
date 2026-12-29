@@ -350,7 +350,7 @@ func (a *App) gotoRow(n int, last bool) {
 // filled in, so there it is a change that counts.
 func (a *App) unsaved() bool {
 	if c := a.compose; c != nil {
-		return strings.TrimSpace(c.title.Value()) != "" || strings.TrimSpace(c.body.Value()) != ""
+		return c.dirty()
 	}
 	if f := a.profile; f != nil {
 		m := a.me
@@ -369,8 +369,7 @@ func (a *App) goBack() func() tea.Cmd {
 		return func() tea.Cmd { return a.profile.update(a, tea.KeyPressMsg{Code: tea.KeyEscape}) }
 	case a.compose != nil:
 		return func() tea.Cmd {
-			a.closeCompose()
-			a.say("draft discarded")
+			a.compose.discard(a)
 			return nil
 		}
 	case a.tab == tabThreads && t.open != nil:
@@ -883,7 +882,7 @@ func (l *cmdLine) hints() []hint {
 // ctrl+k where a text box has the keyboard (":" is a letter there), and
 // ":" everywhere else, ahead of the help and quit keys.
 func (a *App) withLineHint(hints []hint) []hint {
-	typing := a.profile != nil || a.compose != nil ||
+	typing := a.profile != nil || (a.compose != nil && !a.compose.paused) ||
 		(a.tab == tabChat && a.chat.typing) || (a.tab == tabPeople && a.people.filtering)
 	if typing {
 		return append(hints, hint{"ctrl+k", "commands"})

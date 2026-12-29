@@ -518,7 +518,7 @@ func TestReplyBoxSitsUnderTheThread(t *testing.T) {
 	}
 	mustContain(t, a, "Second post.", "reply posted")
 	// Discarding also gives the rows back.
-	press(a, "r", "esc")
+	press(a, "r", "esc", "esc")
 	if a.threads.reserve != 0 {
 		t.Fatal("reserve not reset after discard")
 	}
@@ -824,4 +824,73 @@ func TestATallPostScrollsBeforeTheCursorMoves(t *testing.T) {
 		press(a, "k")
 	}
 	mustContain(t, a, "row 0", "row 1")
+}
+
+// esc in a draft stops the typing, as in vim, so ":w" can be typed. Only a
+// second esc leaves, and the first says what that would lose.
+func TestEscPausesADraftBeforeItDiscardsIt(t *testing.T) {
+	w := newWorld(t)
+	a := w.join(t, 1, "tomk")
+	press(a, "esc", "n", "Keep me", "tab", "typed with care", "esc")
+	if a.compose == nil {
+		t.Fatal("the first esc closed the draft")
+	}
+	mustContain(t, a, "Keep me", "typed with care", "not posted yet · :w posts it · esc again discards your draft · i keeps writing")
+	// Keys that are not commands change nothing while paused, and the
+	// bottom line goes on saying what the keys are.
+	press(a, "x", "j", "q")
+	if a.compose == nil || a.compose.body.Value() != "typed with care" || a.compose.title.Value() != "Keep me" {
+		t.Fatal("a stray key changed the draft")
+	}
+	mustContain(t, a, ":w post", "i keep writing", "esc discard draft", ": commands")
+	// i goes back to writing, where it was.
+	press(a, "i", " and more", "esc")
+	if got := a.compose.body.Value(); got != "typed with care and more" {
+		t.Fatalf("body = %q", got)
+	}
+	// The command line opens with ":", and closing it leaves the draft
+	// paused, not typing.
+	press(a, ":")
+	if a.line == nil {
+		t.Fatal(": did not open the command line")
+	}
+	press(a, "esc")
+	if a.line != nil || a.compose == nil || !a.compose.paused {
+		t.Fatal("closing the command line should leave the draft as it was")
+	}
+	press(a, ":", "w", "enter")
+	if a.compose != nil {
+		t.Fatal(":w did not post the draft")
+	}
+	mustContain(t, a, "Keep me", "typed with care and more", "posted in general")
+
+	// The second esc discards, and says so.
+	press(a, "n", "Lose me", "esc", "esc")
+	if a.compose != nil {
+		t.Fatal("the second esc did not close the draft")
+	}
+	mustContain(t, a, "draft discarded")
+	if strings.Contains(screen(a), "Lose me") {
+		t.Fatal("the discarded draft was posted")
+	}
+
+	// Nothing typed: no warning about a draft, and nothing "discarded".
+	press(a, "n", "esc")
+	mustContain(t, a, "esc again closes this")
+	if strings.Contains(screen(a), "discard") {
+		t.Fatalf("an empty draft is nothing to lose:\n%s", screen(a))
+	}
+	press(a, "esc")
+	if a.compose != nil || strings.Contains(screen(a), "draft discarded") {
+		t.Fatal("closing an empty draft should be quiet")
+	}
+
+	// A reply works the same way.
+	press(a, "enter", "r", "half a reply", "esc")
+	if a.compose == nil {
+		t.Fatal("the first esc closed the reply")
+	}
+	mustContain(t, a, "half a reply", "esc again discards your draft")
+	press(a, ":", "w", "enter")
+	mustContain(t, a, "half a reply", "reply posted")
 }
