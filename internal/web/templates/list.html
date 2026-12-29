@@ -27,7 +27,7 @@
   <p class="empty">{{index .Empty 0}}<br>
   {{if eq .Kind "board"}}<a href="/b/{{.Board.Slug}}/new">{{index .Empty 1}}</a>{{else if eq .Kind "feed"}}<a href="/boards">{{index .Empty 1}}</a>{{else}}{{index .Empty 1}}{{end}}</p>
 {{else}}
-  <ul class="rows">
+  <ul class="rows{{if ne .Kind "notes"}} cards{{end}}">
   {{range .Rows}}
     {{if .Group}}<li class="group"><span class="label">{{.Group}}</span>{{if .GroupNew}} <span class="flame">{{.GroupNew}} new</span>{{end}}</li>{{end}}
     <li><a class="row{{if .Bold}} unread{{end}}" href="{{.Href}}">
