@@ -60,6 +60,9 @@ type threadsView struct {
 	scroll int
 	// reserve is how many rows at the bottom the inline reply box is using.
 	reserve int
+	// titleEnd is the line after the title in the open thread's lines, as
+	// last laid out. Zero when the opening post is not among them.
+	titleEnd int
 
 	// previews are what the links in the open thread's posts lead to, by
 	// post.
@@ -807,6 +810,7 @@ func (t *threadsView) layout(a *App, w int) (lines []string, starts []int) {
 // layoutShots is layout, and also where the pictures in the thread go.
 func (t *threadsView) layoutShots(a *App, w int) (lines []string, starts []int, shots []shot) {
 	now := a.now()
+	t.titleEnd = 0
 	inner := min(w-4, 100)
 	if len(t.roots) > 0 && len(t.posts) > 0 {
 		// Stepped into a reply: say so, and how to get back.
@@ -838,6 +842,15 @@ func (t *threadsView) layoutShots(a *App, w int) (lines []string, starts []int, 
 		}
 		indent := strings.Repeat(" ", clamp(2*d, 0, min(maxIndent, max(inner-30, 0))))
 		lines = append(lines, mark+indent+head)
+		if i == 0 && len(t.roots) == 0 {
+			// The opening post reads as a post does anywhere: who and
+			// when, then its title, then what it says.
+			for _, l := range wrap(t.open.Title, inner) {
+				lines = append(lines, mark+sStrong.Render(l))
+			}
+			t.titleEnd = len(lines)
+			lines = append(lines, mark)
+		}
 		for _, l := range renderBody(p.Body, inner-len(indent)) {
 			lines = append(lines, mark+indent+l)
 		}
@@ -921,11 +934,18 @@ func (t *threadsView) viewOpen(a *App) (string, []hint, string) {
 	default:
 		state = sDim.Render(state)
 	}
+	lines, _, shots := t.layoutShots(a, mainW)
+	// The title is the opening post's second line. The top line names the
+	// board, and carries the title only once that has scrolled away, or
+	// when the replies on screen are a step inside the thread.
+	crumb := " " + sDim.Render(th.BoardSlug)
+	if t.scroll >= t.titleEnd {
+		crumb = " " + sDim.Render(th.BoardSlug+" › ") + sStrong.Render(th.Title)
+	}
 	ml := []string{
-		between(" "+sDim.Render(th.BoardSlug+" › ")+sStrong.Render(th.Title), state+" ", mainW),
+		between(crumb, state+" ", mainW),
 		sLine.Render(strings.Repeat("─", mainW)),
 	}
-	lines, _, shots := t.layoutShots(a, mainW)
 	end := min(t.scroll+viewH, len(lines))
 	ml = append(ml, lines[min(t.scroll, len(lines)):end]...)
 	// The thread's lines start under the title and its rule.
