@@ -41,7 +41,7 @@ func TestAPINeedsTheProxyContract(t *testing.T) {
 	}
 }
 
-func TestAPIPostReplyNotifyAndAccept(t *testing.T) {
+func TestAPIPostReplyNotifyAndHelpful(t *testing.T) {
 	s := newSite(t)
 
 	var home wireHome
@@ -86,7 +86,7 @@ func TestAPIPostReplyNotifyAndAccept(t *testing.T) {
 	if code := s.api(mia, "GET", path, nil, &page); code != 200 {
 		t.Fatalf("thread = %d", code)
 	}
-	if len(page.Posts) != 3 || !page.CanAccept {
+	if len(page.Posts) != 3 {
 		t.Fatalf("thread page = %+v", page)
 	}
 	for i, want := range []int{0, 1, 2} {
@@ -111,20 +111,21 @@ func TestAPIPostReplyNotifyAndAccept(t *testing.T) {
 		t.Errorf("after reading, sam's feed still says %+v", feed.Threads[0])
 	}
 
-	// Sam may not accept on Mia's thread, and is told why. Mia may.
-	var refused wireError
-	if code := s.api(sam, "POST", path+"/answer", map[string]any{"post": reply.ID}, &refused); code != http.StatusUnprocessableEntity || refused.Error != "invalid" || !strings.HasPrefix(refused.Message, "Only the person") {
-		t.Fatalf("sam accepting = %d %+v", code, refused)
-	}
-	if code := s.api(mia, "POST", path+"/answer", map[string]any{"post": reply.ID}, nil); code != http.StatusNoContent {
-		t.Fatalf("mia accepting = %d", code)
+	// There is no accepting an answer. The fields an older app reads are
+	// still sent, and always say no.
+	var gone wireError
+	if code := s.api(mia, "POST", path+"/answer", map[string]any{"post": reply.ID}, &gone); code != http.StatusNotFound {
+		t.Fatalf("accepting = %d, want 404", code)
 	}
 	if code := s.api(mia, "POST", path+"/helpful", map[string]any{"post": reply.ID}, nil); code != http.StatusNoContent {
 		t.Fatalf("helpful = %d", code)
 	}
 	s.api(mia, "GET", path, nil, &page)
-	if !page.Thread.Answered || !page.Posts[1].Answer || page.Posts[1].Helpful != 1 || !page.Posts[1].MarkedByMe {
-		t.Fatalf("after accepting: %+v / %+v", page.Thread, page.Posts[1])
+	if page.Thread.Answered || page.CanAccept || page.Posts[1].Answer || page.Posts[1].Helpful != 1 || !page.Posts[1].MarkedByMe {
+		t.Fatalf("after marking helpful: %+v / %+v", page.Thread, page.Posts[1])
+	}
+	if raw := s.get(mia, path).Body.String(); !strings.Contains(raw, `"answered":false`) || !strings.Contains(raw, `"can_accept":false`) || !strings.Contains(raw, `"answer":false`) {
+		t.Errorf("the fields older apps read are missing: %s", raw)
 	}
 
 	// A reply from another thread is not this thread's to act on.

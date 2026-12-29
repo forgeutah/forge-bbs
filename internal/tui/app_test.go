@@ -374,7 +374,7 @@ func TestThreadLifecycle(t *testing.T) {
 	if tom.compose != nil {
 		t.Fatalf("composer still open: %s", tom.flash)
 	}
-	mustContain(t, tom, "Why is my RAG recall so bad?", "needs an answer", "0 replies")
+	mustContain(t, tom, "Why is my RAG recall so bad?", "@tomk · question · 0 replies")
 	dump(t, "02-threads", tom)
 
 	// mia sees it as unread once the hub delivers the event.
@@ -384,18 +384,16 @@ func TestThreadLifecycle(t *testing.T) {
 	press(mia, "enter", "enter", "r", "Almost always chunking.\n```\nchunks = split(text)\n```", "ctrl+s")
 	mustContain(t, mia, "Almost always chunking.", "chunks = split(text)", "reply posted")
 
-	// tom opens it, marks the reply helpful and accepts it.
+	// tom opens it and marks the reply helpful. There is no accepting an
+	// answer: a does nothing, and nothing on screen offers it.
 	tom.Update(hub.Event{Kind: hub.Thread, BoardID: tom.threads.board().ID})
 	press(tom, "enter", "j", "+", "a")
-	mustContain(t, tom, "✓ answer", "1 person found this helpful", "✓ answered")
+	mustContain(t, tom, "1 person found this helpful", "? question")
+	if s := screen(tom); strings.Contains(s, "answer") || strings.Contains(s, "✓") {
+		t.Fatalf("the post still speaks of answers:\n%s", s)
+	}
 	dump(t, "03-thread", tom)
 
-	// mia cannot accept answers on tom's thread.
-	mia.Update(hub.Event{Kind: hub.Thread, BoardID: tom.threads.board().ID, ThreadID: tom.threads.open.ID})
-	press(mia, "j", "a")
-	if !mia.isErr || !strings.Contains(mia.flash, "only the person who wrote") {
-		t.Fatalf("expected a refusal, got %q", mia.flash)
-	}
 }
 
 func TestChatIsLiveAndTurnsIntoThreads(t *testing.T) {

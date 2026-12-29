@@ -1,5 +1,5 @@
 {{define "main"}}{{with .Data}}
-{{$t := .T}}{{$can := .CanAccept}}
+{{$t := .T}}
 <header class="head">
   <p class="crumb"><a data-back href="/b/{{.T.BoardSlug}}">{{.T.BoardSlug}}</a></p>
 </header>
@@ -7,11 +7,10 @@
 <div class="thread-main">
 <div id="posts" data-live="thread:{{.T.ID}} preview">
   {{range .Posts}}
-  <article class="post d{{.Depth}}{{if .Answer}} answer{{end}}" id="p{{.ID}}">
+  <article class="post d{{.Depth}}" id="p{{.ID}}">
     <header class="post-head">
       <a class="at" href="/u/{{.AuthorHandle}}">@{{.AuthorHandle}}</a>
       <time class="dim" datetime="{{stamp .CreatedAt}}">· {{ago .CreatedAt}}</time>
-      {{if .Answer}}<span class="green">✓ answer</span>{{end}}
       {{if .Helpful}}<span class="dim">· {{plural .Helpful "person" "people"}} found this helpful{{if .MarkedByMe}} <span class="green">(you)</span>{{end}}</span>{{end}}
     </header>
     {{if .Opening}}<h1 class="post-title">{{$t.Title}}</h1>{{end}}
@@ -26,13 +25,10 @@
       {{if not .Mine}}
       <form method="post" action="/t/{{$t.ID}}/helpful"><input type="hidden" name="post" value="{{.ID}}"><button class="link">{{if .MarkedByMe}}not helpful after all{{else}}helpful{{end}}</button></form>
       {{end}}
-      {{if and $can (not .Opening)}}
-      <form method="post" action="/t/{{$t.ID}}/answer"><input type="hidden" name="post" value="{{.ID}}"><button class="link">{{if .Answer}}not the answer{{else}}accept as answer{{end}}</button></form>
-      {{end}}
     </footer>
   </article>
   {{if .Opening}}
-  <p class="state">{{if $t.Answered}}<span class="green">✓ answered</span> · {{else if eq $t.Kind "question"}}<span class="amber">? needs an answer</span> · {{else if eq $t.Kind "show"}}<span class="cyan">◆ show-and-tell</span> · {{end}}<span class="dim">{{plural $t.Replies "reply" "replies"}}</span></p>
+  <p class="state">{{if eq $t.Kind "question"}}<span class="amber">? question</span> · {{else if eq $t.Kind "show"}}<span class="cyan">◆ show-and-tell</span> · {{end}}<span class="dim">{{plural $t.Replies "reply" "replies"}}</span></p>
   {{end}}
   {{end}}
 </div>

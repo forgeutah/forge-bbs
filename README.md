@@ -253,7 +253,7 @@ Palette, as in `internal/tui/styles.go`: backgrounds `#0B0E13`, `#11151C`,
   says (the first twelve lines of a long one) and what its links lead to.
   `enter` opens one, which is where its replies are. A new member starts in `general` only; `b` lists
   every board with a checkbox to join or leave it. Start a post (discussion, question or show), reply (`r` answers the selected reply, `R` the original post),
-  mark a reply helpful, accept an answer on your own post. Unread posts
+  mark a reply helpful. Unread posts
   are marked, per person.
 - **Long posts scroll.** When a post or a card is taller than the screen,
   `j` goes further through it before it goes to the next one, and `k`
@@ -430,7 +430,7 @@ does in a browser shows up in another member's terminal at once.
   forwards to the BBS across the Forge tailnet, as it does for the other
   apps behind it.
 - **What is there:** your feed, notifications, every board, posts with
-  nested replies, helpful marks and accepted answers, chat with "make a
+  nested replies, helpful marks, chat with "make a
   post from these messages", people and profiles, `@` completion, and live
   updates. Each post has an address (`/t/12`), which the terminal cannot
   give you.
@@ -438,7 +438,7 @@ does in a browser shows up in another member's terminal at once.
   show each post's text and what its links lead to under its title. A long
   post fades out after about twelve lines; its title opens it.
 - **The terminal's keys work.** `j`/`k` move a cursor, `enter` opens,
-  `1 2 3` switch tabs, `r`, `R`, `+`, `a`, `n`, `b`, `m`, `M`, `h`/`l`,
+  `1 2 3` switch tabs, `r`, `R`, `+`, `n`, `b`, `m`, `M`, `h`/`l`,
   `v` then `t`, `/`, `e` and `?` do what they do over SSH, and the bottom
   line lists the keys for the screen you are on. Two are missing because
   browsers keep them: `ctrl+n`/`ctrl+p` for the next room (use `esc`, then

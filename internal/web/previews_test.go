@@ -205,7 +205,7 @@ func TestPostPageLeadsWithAuthorThenTitle(t *testing.T) {
 		`<a class="at" href="/u/mia">@mia</a>`,
 		`<h1 class="post-title">What the title says</h1>`,
 		`what the post says`,
-		`? needs an answer`,
+		`? question`,
 		`1 reply`,
 		`<a class="at" href="/u/sam">@sam</a>`,
 		`what the reply says`,

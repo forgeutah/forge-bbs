@@ -518,15 +518,6 @@ func (t *threadsView) updateOpen(a *App, msg tea.KeyPressMsg) tea.Cmd {
 			a.hub.Publish(hub.Event{Kind: hub.Thread, BoardID: t.open.BoardID, ThreadID: t.open.ID, MemberID: a.me.ID})
 			a.reloadPosts()
 		}
-	case "a":
-		if p := t.post(); p != nil {
-			if err := a.st.SetAnswer(a.ctx, t.open.ID, p.ID, a.me); err != nil {
-				a.fail(err)
-				break
-			}
-			a.hub.Publish(hub.Event{Kind: hub.Thread, BoardID: t.open.BoardID, ThreadID: t.open.ID, MemberID: a.me.ID})
-			a.reloadPosts()
-		}
 	}
 	return nil
 }
@@ -537,8 +528,6 @@ func glyph(t *store.Thread) string {
 	switch {
 	case t.Unread:
 		return sFlame.Render("●")
-	case t.Answered():
-		return sGreen.Render("✓")
 	case t.Kind == store.KindShow:
 		return sCyan.Render("◆")
 	case t.Kind == store.KindQuestion:
@@ -708,7 +697,7 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 	for len(ll) < h-2 {
 		ll = append(ll, "")
 	}
-	legend := " " + sFlame.Render("●") + sDim.Render(" new  ") + sGreen.Render("✓") + sDim.Render(" answered  ") + sAmber.Render("?") + sDim.Render(" open question  ") + sCyan.Render("◆") + sDim.Render(" show")
+	legend := " " + sFlame.Render("●") + sDim.Render(" new  ") + sAmber.Render("?") + sDim.Render(" question  ") + sCyan.Render("◆") + sDim.Render(" show")
 	if inNotes {
 		legend = " " + sFlame.Render("●") + sDim.Render(" new  · read, kept for 30 days  ") + sStrong.Render("m") + sDim.Render(" mark all read")
 	}
@@ -819,16 +808,10 @@ func (t *threadsView) layoutShots(a *App, w int) (lines []string, starts []int, 
 	for i, p := range t.posts {
 		starts = append(starts, len(lines))
 		mark := "  "
-		switch {
-		case i == t.pi:
+		if i == t.pi {
 			mark = sFlame.Render("▌") + " "
-		case p.ID == t.open.AnswerPostID:
-			mark = sGreen.Render("│") + " "
 		}
 		head := sCyan.Render("@"+p.AuthorHandle) + sDim.Render(" · "+ago(p.CreatedAt, now))
-		if p.ID == t.open.AnswerPostID {
-			head += "  " + sGreen.Render("✓ answer")
-		}
 		if p.Helpful > 0 {
 			word := plural(p.Helpful, "person", "people")
 			head += sDim.Render("  · " + word + " found this helpful")
@@ -926,12 +909,9 @@ func (t *threadsView) viewOpen(a *App) (string, []hint, string) {
 	th := t.open
 
 	state := plural(th.Replies, "reply", "replies")
-	switch {
-	case th.Answered():
-		state = sGreen.Render("✓ answered") + sDim.Render(" · "+state)
-	case th.Kind == store.KindQuestion:
-		state = sAmber.Render("? needs an answer") + sDim.Render(" · "+state)
-	default:
+	if th.Kind == store.KindQuestion {
+		state = sAmber.Render("? question") + sDim.Render(" · "+state)
+	} else {
 		state = sDim.Render(state)
 	}
 	lines, _, shots := t.layoutShots(a, mainW)
@@ -966,7 +946,7 @@ func (t *threadsView) viewOpen(a *App) (string, []hint, string) {
 		if len(t.roots) > 0 {
 			back = "back up a level"
 		}
-		for _, k := range [][2]string{{"r", "reply to selected"}, {"R", "reply to original post (OP)"}, {"+", "mark helpful"}, {"a", "accept as answer"}, {"h", back}} {
+		for _, k := range [][2]string{{"r", "reply to selected"}, {"R", "reply to original post (OP)"}, {"+", "mark helpful"}, {"h", back}} {
 			rl = append(rl, " "+sStrong.Render(k[0])+"  "+sText.Render(k[1]))
 		}
 		rl = append(rl, "", " "+sLabel.Render("IN THIS POST"))
@@ -983,7 +963,7 @@ func (t *threadsView) viewOpen(a *App) (string, []hint, string) {
 		}
 		cols = append(cols, column(rl, railW, h))
 	}
-	hints := []hint{{"j/k", "next reply"}, {"r", "reply to this"}, {"R", "reply to OP"}, {"+", "helpful"}, {"a", "accept answer"}, {"h", "back"}}
+	hints := []hint{{"j/k", "next reply"}, {"r", "reply to this"}, {"R", "reply to OP"}, {"+", "helpful"}, {"h", "back"}}
 	if n := t.foldedAt(); n > 0 {
 		hints = append([]hint{{"enter", "open " + plural(n, "more reply", "more replies")}}, hints...)
 	}

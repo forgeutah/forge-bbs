@@ -135,24 +135,6 @@ func TestThreadsUnreadHelpfulAndAnswers(t *testing.T) {
 	if posts[1].Helpful != 0 {
 		t.Fatal("second toggle should remove the mark")
 	}
-
-	// Answers: only the author; not the opening post; toggles off.
-	if err := s.SetAnswer(ctx, tid, pid, helper); !errors.Is(err, ErrNotYours) {
-		t.Fatalf("err = %v, want ErrNotYours", err)
-	}
-	if err := s.SetAnswer(ctx, tid, posts[0].ID, asker); err == nil {
-		t.Fatal("accepting the opening post must fail")
-	}
-	if err := s.SetAnswer(ctx, tid, pid, asker); err != nil {
-		t.Fatal(err)
-	}
-	if th, _ := s.Thread(ctx, asker.ID, tid); !th.Answered() {
-		t.Fatal("thread should be answered")
-	}
-	_ = s.SetAnswer(ctx, tid, pid, asker)
-	if th, _ := s.Thread(ctx, asker.ID, tid); th.Answered() {
-		t.Fatal("accepting twice should clear the answer")
-	}
 }
 
 func TestChatExpires(t *testing.T) {

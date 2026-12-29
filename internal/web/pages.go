@@ -40,7 +40,7 @@ func findBoard(boards []*store.Board, slug string) *store.Board {
 // row is one line of a list of posts.
 type row struct {
 	Href  string
-	Mark  string // new, answered, question, show or plain
+	Mark  string // new, question, show or plain
 	Title string
 	Meta  string
 	At    time.Time
@@ -95,8 +95,6 @@ func mark(t *store.Thread) string {
 	switch {
 	case t.Unread:
 		return "new"
-	case t.Answered():
-		return "answered"
 	case t.Kind == store.KindShow:
 		return "show"
 	case t.Kind == store.KindQuestion:
@@ -342,7 +340,6 @@ type postView struct {
 	*store.Post
 	Depth   int
 	Opening bool
-	Answer  bool
 	Mine    bool
 	Body    template.HTML
 	// Previews are what the post's links lead to: pictures, and pages
@@ -379,10 +376,9 @@ func previewViews(found []*store.Preview) []previewView {
 type participant struct{ Handle, Helps string }
 
 type threadData struct {
-	T         *store.Thread
-	Posts     []postView
-	People    []participant
-	CanAccept bool
+	T      *store.Thread
+	Posts  []postView
+	People []participant
 	// ReplyTo is the reply being answered, nil when answering the post.
 	ReplyTo *store.Post
 	Draft   string
@@ -443,12 +439,12 @@ func (s *Server) showThread(w http.ResponseWriter, r *http.Request, status int, 
 	}
 	posts, depth := forum.Tree(raw)
 	previews := s.cfg.Previews.ForPosts(ctx, posts)
-	d := threadData{T: t, CanAccept: t.AuthorID == m.ID || m.IsAdmin(), Draft: draft, Error: problem}
+	d := threadData{T: t, Draft: draft, Error: problem}
 	seen := map[string]bool{}
 	for i, post := range posts {
 		d.Posts = append(d.Posts, postView{
 			Post: post, Depth: min(depth[i], maxDepth), Opening: i == 0,
-			Answer: post.ID == t.AnswerPostID, Mine: post.AuthorID == m.ID,
+			Mine: post.AuthorID == m.ID,
 			Body: renderBody(post.Body), Previews: previewViews(previews[post.ID]),
 		})
 		if !seen[post.AuthorHandle] {
@@ -490,12 +486,6 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request) {
 func (s *Server) helpful(w http.ResponseWriter, r *http.Request) {
 	s.onPost(w, r, func(t *store.Thread, postID int64, m *store.Member) error {
 		return s.st.ToggleHelpful(r.Context(), postID, m.ID)
-	})
-}
-
-func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
-	s.onPost(w, r, func(t *store.Thread, postID int64, m *store.Member) error {
-		return s.st.SetAnswer(r.Context(), t.ID, postID, m)
 	})
 }
 
