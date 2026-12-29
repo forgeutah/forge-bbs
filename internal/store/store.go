@@ -1050,3 +1050,14 @@ func (s *Store) SavePreview(ctx context.Context, p *Preview) error {
 		p.URL, p.Kind, p.Title, p.Description, p.Site, p.Image, p.ImageW, p.ImageH, s.now().Unix())
 	return err
 }
+
+// ForgetEmptyPreviews drops what is remembered about links that had nothing
+// to show, so each is looked at again the next time its post is opened. It
+// returns how many there were.
+func (s *Store) ForgetEmptyPreviews(ctx context.Context) (int64, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM link_previews WHERE kind = ?`, PreviewNone)
+	if err != nil {
+		return 0, err
+	}
+	return res.RowsAffected()
+}

@@ -55,6 +55,19 @@ func site(t *testing.T) (*httptest.Server, *atomic.Int32) {
 			<meta property="og:image" content="/big.png">
 			</head><body><svg><title>not this</title></svg></body></html>`)
 	})
+	mux.HandleFunc("/heavy", func(w http.ResponseWriter, _ *http.Request) {
+		// As YouTube does it: the tags come after most of a megabyte of
+		// script.
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		fmt.Fprint(w, `<!doctype html><html><head><script>var x = "`+strings.Repeat("a", 900<<10)+`";</script>
+			<title>A video - YouTube</title><meta property="og:title" content="A video">
+			<meta property="og:site_name" content="YouTube"></head><body></body></html>`)
+	})
+	mux.HandleFunc("/endless", func(w http.ResponseWriter, _ *http.Request) {
+		// Tags further in than anyone should have to read.
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, `<html><head><script>`+strings.Repeat("a", maxPage)+`</script><title>Too far</title></head></html>`)
+	})
 	mux.HandleFunc("/bare", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html")
 		fmt.Fprint(w, `<html><head><title> Just a title </title><meta property="og:image" content="/missing.png"></head></html>`)
@@ -424,5 +437,53 @@ func TestLostPicturesAreFetchedAgain(t *testing.T) {
 	}
 	if got := s.Lookup(ctx, []string{page, pic}); len(got) != 2 || got[page].Image == "" || !s.have(got[pic].Image) {
 		t.Fatalf("after: %v", got)
+	}
+}
+
+// A page's tags can sit a long way in. They are found, up to a limit.
+func TestFetchPageWithALongHead(t *testing.T) {
+	srv, _ := site(t)
+	s := service(t)
+	p, err := s.fetch(context.Background(), srv.URL+"/heavy")
+	if err != nil || p.Kind != store.PreviewPage || p.Title != "A video" || p.Site != "YouTube" {
+		t.Fatalf("got %+v, %v", p, err)
+	}
+	if p, err := s.fetch(context.Background(), srv.URL+"/endless"); err == nil || p.Kind != store.PreviewNone {
+		t.Fatalf("a page with its title past the limit: got %+v, %v", p, err)
+	}
+}
+
+// Starting forgets the links that had nothing to show, so a new version
+// gets to try them, and keeps the ones that had something.
+func TestStartTriesEmptyLinksAgain(t *testing.T) {
+	srv, hits := site(t)
+	s := service(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	good, bad := srv.URL+"/article", srv.URL+"/untitled"
+	for _, u := range []string{good, bad} {
+		p, _ := s.fetch(ctx, u)
+		if err := s.st.SavePreview(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := hits.Load()
+	s.Start(ctx)
+	known, err := s.st.Previews(ctx, []string{good, bad})
+	if err != nil || len(known) != 1 || known[good] == nil {
+		t.Fatalf("after starting, known = %v, %v", known, err)
+	}
+	// Opening the post asks about both; only the empty one is fetched.
+	s.Lookup(ctx, []string{good, bad})
+	deadline := time.Now().Add(10 * time.Second)
+	for hits.Load() == before {
+		if time.Now().After(deadline) {
+			t.Fatal("the empty link was not tried again")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := hits.Load() - before; n != 1 {
+		t.Errorf("%d fetches after starting, want 1", n)
 	}
 }
