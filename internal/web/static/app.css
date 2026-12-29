@@ -190,7 +190,6 @@ button.link:hover { text-decoration: underline; }
 }
 .row-text .prose:first-child, .row-text pre:first-child { margin-top: 0; }
 .row-post .shot img { max-height: 20rem; }
-.rows li:has(.row.kcur) { background: var(--ink-2); }
 
 .mark::before { content: "·"; color: var(--dim); }
 .mark.new::before { content: "●"; color: var(--ember); }
@@ -366,6 +365,10 @@ main:has(.chat) { padding: 0; display: flex; min-height: 0; }
 .row.kcur, .side-row.kcur { background: var(--ink-3); border-left-color: var(--ember); }
 .row.kcur .title, .side-row.kcur { color: var(--white); font-weight: 700; }
 .table tbody tr.kcur { background: var(--ink-3); box-shadow: inset 3px 0 var(--ember); }
+/* On a list of whole posts the cursor is on the post, not only its title:
+   the bar and the lifted background run the height of the card. */
+.cards li:has(> .row.kcur) { background: var(--ink-3); box-shadow: inset 3px 0 var(--ember); }
+.cards .row.kcur { background: none; border-left-color: transparent; }
 .post.kcur { border-left-color: var(--ember); }
 .msgs.selecting .msg input { opacity: 1; }
 
