@@ -342,7 +342,7 @@ func (a *App) gotoRow(n int, last bool) {
 		t.di = i
 	default:
 		t.ti, t.focus = i, focusList
-		a.reloadPreview()
+		a.threads.keepListVisible(a)
 	}
 }
 

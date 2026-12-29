@@ -22,7 +22,7 @@
     </form>
   </div>
 </header>
-<div id="list" data-live="thread">
+<div id="list" data-live="thread preview">
 {{if not .Rows}}
   <p class="empty">{{index .Empty 0}}<br>
   {{if eq .Kind "board"}}<a href="/b/{{.Board.Slug}}/new">{{index .Empty 1}}</a>{{else if eq .Kind "feed"}}<a href="/boards">{{index .Empty 1}}</a>{{else}}{{index .Empty 1}}{{end}}</p>
@@ -35,7 +35,14 @@
       <span class="title">{{.Title}}{{if .Bold}}<span class="sr"> (new)</span>{{end}}</span>
       <time class="ago" datetime="{{stamp .At}}">{{ago .At}}</time>
       <span class="meta">{{.Meta}}</span>
-    </a></li>
+    </a>
+    {{if or .Body .Previews}}
+    <div class="row-post">
+      {{if .Body}}<div class="row-text">{{.Body}}</div>{{end}}
+      {{template "previews" .Previews}}
+    </div>
+    {{end}}
+    </li>
   {{end}}
   </ul>
 {{end}}

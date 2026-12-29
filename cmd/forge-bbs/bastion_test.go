@@ -197,7 +197,7 @@ func TestBastionSessionsEndWith75OnRestartAnd0OnQuit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv, err := newServer(cfg, st, hub.New())
+	srv, err := newServer(cfg, st, hub.New(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

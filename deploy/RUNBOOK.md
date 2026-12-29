@@ -93,7 +93,8 @@ them again when the BBS is back.
 | Logs | `sudo journalctl -u forge-bbs -f` |
 | Restart | `sudo systemctl restart forge-bbs` (open sessions are closed) |
 | Host key fingerprint | `sudo ssh-keygen -lf /var/lib/forge-bbs/host_ed25519.pub` |
-| Back up | copy `/var/lib/forge-bbs/bbs.db*` and `host_ed25519*` |
+| Back up | copy `/var/lib/forge-bbs/bbs.db*` and `host_ed25519*`. `media/` can be left out: link preview pictures are fetched again when their post is next opened |
+| Space used by link preview pictures | `sudo du -sh /var/lib/forge-bbs/media` |
 | See bans | `sudo journalctl -u forge-bbs \| grep "address banned"` |
 | Lift all bans | `sudo systemctl restart forge-bbs` (bans live in memory) |
 

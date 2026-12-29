@@ -120,3 +120,28 @@ func plain(out []Span, s string) []Span {
 	}
 	return append(out, Span{Kind: SpanText, Text: s})
 }
+
+// MaxPreviews is how many of a post's links are shown with a preview: the
+// first ones written. A post that is a list of twenty links stays a list.
+const MaxPreviews = 3
+
+// Links returns the addresses in a post that get a preview, in the order
+// written and each one once. A link inside a code block is left alone:
+// that is an example, not somewhere the writer is sending people.
+func Links(body string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, b := range Body(body) {
+		for _, sp := range b.Spans {
+			if sp.Kind != SpanLink || seen[sp.Target] {
+				continue
+			}
+			seen[sp.Target] = true
+			out = append(out, sp.Target)
+			if len(out) == MaxPreviews {
+				return out
+			}
+		}
+	}
+	return out
+}

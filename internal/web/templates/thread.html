@@ -8,7 +8,7 @@
 </header>
 <div class="thread">
 <div class="thread-main">
-<div id="posts" data-live="thread:{{.T.ID}}">
+<div id="posts" data-live="thread:{{.T.ID}} preview">
   <p class="state">{{if .T.Answered}}<span class="green">✓ answered</span> · {{else if eq .T.Kind "question"}}<span class="amber">? needs an answer</span> · {{else if eq .T.Kind "show"}}<span class="cyan">◆ show-and-tell</span> · {{end}}<span class="dim">{{plural .T.Replies "reply" "replies"}}</span></p>
   {{range .Posts}}
   <article class="post d{{.Depth}}{{if .Answer}} answer{{end}}" id="p{{.ID}}">
@@ -19,6 +19,7 @@
       {{if .Helpful}}<span class="dim">· {{plural .Helpful "person" "people"}} found this helpful{{if .MarkedByMe}} <span class="green">(you)</span>{{end}}</span>{{end}}
     </header>
     {{.Body}}
+    {{template "previews" .Previews}}
     <footer class="post-actions">
       {{if .Opening}}
       <a href="/t/{{$t.ID}}#reply" data-reply="">reply</a>

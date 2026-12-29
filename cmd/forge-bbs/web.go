@@ -9,13 +9,14 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/forgeutah/forge-bbs/internal/hub"
+	"github.com/forgeutah/forge-bbs/internal/preview"
 	"github.com/forgeutah/forge-bbs/internal/store"
 	"github.com/forgeutah/forge-bbs/internal/web"
 )
 
 // newWeb builds the web front end's HTTP server over the store and hub the
 // SSH side uses. It does not listen yet.
-func newWeb(cfg config, st *store.Store, h *hub.Hub) (*http.Server, error) {
+func newWeb(cfg config, st *store.Store, h *hub.Hub, pv *preview.Service) (*http.Server, error) {
 	site, err := web.New(web.Config{
 		Dev:          cfg.Dev,
 		ProxySecrets: cfg.ProxySecrets,
@@ -23,6 +24,7 @@ func newWeb(cfg config, st *store.Store, h *hub.Hub) (*http.Server, error) {
 		PublicURL:    cfg.WebURL,
 		AuthURL:      cfg.AuthURL,
 		SSHHost:      cfg.SSHHost,
+		Previews:     pv,
 	}, st, h)
 	if err != nil {
 		return nil, err
