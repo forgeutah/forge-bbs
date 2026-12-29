@@ -575,6 +575,7 @@ deploy by hand, and [deploy/WEB.md](deploy/WEB.md) is the web front end.
 | `FORGE_BBS_COLORS` | | Full 24-bit color is sent to every client. Set to `auto` to let the server guess per client instead; over SSH that guess is usually 256 colors, which muddies the palette. |
 | `FORGE_BBS_INTRO` | | The login animation plays when a member connects, if their terminal is at least 79 by 17. Set to `off` to turn it off for everyone. Each member can turn it off for themselves in their profile. |
 | `FORGE_BBS_PREVIEWS` | | Links in posts are fetched and shown with a preview: see [Link previews](#link-previews). Set to `off` to fetch nothing and leave links as links. The pictures are kept in `media/` in the data directory. |
+| `FORGE_BBS_IMAGES` | | How terminals are sent pictures. Unset, each terminal is asked what it can draw. `kitty`, `iterm2`, `sixel` or `blocks` sends that to every terminal without asking: for trying a terminal the check gets wrong, not for production, since a terminal that does not speak the protocol shows nothing or garbage. |
 | `FORGE_BBS_DEV` | | `1` turns authentication off and uses the SSH username as the identity. Refuses to start if the proxy settings are also set. Also serves the web front end on `127.0.0.1:23280`. |
 
 The web front end has its own settings, all unset by default, which leaves

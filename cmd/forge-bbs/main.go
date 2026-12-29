@@ -94,6 +94,12 @@ type config struct {
 	// leaves links as links and fetches nothing.
 	Previews bool
 
+	// Images, when set, is how every terminal is sent pictures, instead of
+	// asking each one what it can draw. For trying a terminal the check
+	// gets wrong; a terminal that does not speak the protocol shows nothing
+	// or garbage, so it is not for production.
+	Images tea.ImageProtocol
+
 	// AutoColor lets Bubble Tea guess each client's color depth. Off by
 	// default: SSH does not forward COLORTERM, so the guess is 256 colors
 	// even on terminals that do full color, and the Forge palette's dark
@@ -149,6 +155,19 @@ func loadConfig() (config, error) {
 		WebURL:      os.Getenv("FORGE_BBS_WEB_URL"),
 		AuthURL:     os.Getenv("FORGE_BBS_AUTH_URL"),
 		SSHHost:     env("FORGE_BBS_SSH_HOST", "bbs.forgeut.dev"),
+	}
+	switch v := os.Getenv("FORGE_BBS_IMAGES"); v {
+	case "":
+	case "kitty":
+		c.Images = tea.ImageProtocolKitty
+	case "iterm2":
+		c.Images = tea.ImageProtocolITerm2
+	case "sixel":
+		c.Images = tea.ImageProtocolSixel
+	case "blocks":
+		c.Images = tea.ImageProtocolHalfBlocks
+	default:
+		return c, fmt.Errorf("FORGE_BBS_IMAGES is %q: it is kitty, iterm2, sixel or blocks, or unset to ask each terminal", v)
 	}
 	for _, secret := range strings.Split(os.Getenv("FORGE_BBS_PROXY_SECRET"), ",") {
 		if secret = strings.TrimSpace(secret); secret != "" {
@@ -458,6 +477,9 @@ func newServer(cfg config, st *store.Store, h *hub.Hub, pv *preview.Service) (*s
 		opts := bubbletea.MakeOptions(sess)
 		if !cfg.AutoColor {
 			opts = append(opts, tea.WithColorProfile(colorprofile.TrueColor))
+		}
+		if cfg.Images != tea.ImageProtocolAuto {
+			opts = append(opts, tea.WithImageProtocol(cfg.Images))
 		}
 		p = tea.NewProgram(model, opts...)
 		close(ready)
