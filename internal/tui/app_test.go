@@ -894,3 +894,55 @@ func TestEscPausesADraftBeforeItDiscardsIt(t *testing.T) {
 	press(a, ":", "w", "enter")
 	mustContain(t, a, "half a reply", "reply posted")
 }
+
+// An open post reads as a post does anywhere: who wrote it and when, then
+// its title, then what it says, and the replies after that.
+func TestAnOpenPostLeadsWithAuthorThenTitle(t *testing.T) {
+	w := newWorld(t)
+	a := w.join(t, 1, "tomk")
+	press(a, "esc", "n", "What the title says", "tab", "what the post says", "ctrl+s", "enter")
+	press(a, "R", "a reply", "ctrl+s", "g")
+	rows := strings.Split(screen(a), "\n")
+	at := func(want string) int {
+		for y, l := range rows {
+			if strings.Contains(l, want) {
+				return y
+			}
+		}
+		t.Fatalf("no row says %q:\n%s", want, screen(a))
+		return 0
+	}
+	author, title, body := at("@tomk · now"), at("What the title says"), at("what the post says")
+	if !(author+1 == title && title+2 == body && body < at("a reply")) {
+		t.Fatalf("author on row %d, title on %d, text on %d:\n%s", author, title, body, screen(a))
+	}
+	// The title is white and bold, on the selected post's rows, and the
+	// top line names the board alone while the title is in sight.
+	lines, _ := a.threads.layout(a, 80)
+	if !strings.Contains(lines[1], sStrong.Render("What the title says")) || !strings.Contains(lines[1], "▌") {
+		t.Fatalf("title line: %q", lines[1])
+	}
+	if strings.Contains(rows[2], "What the title says") || !strings.Contains(rows[2], "general") || !strings.Contains(rows[2], "1 reply") {
+		t.Fatalf("top line: %q", rows[2])
+	}
+	// The reply has no title of its own.
+	if n := strings.Count(strings.Join(rows[:len(rows)-1], "\n"), "What the title says"); n != 1 {
+		t.Fatalf("the title is on screen %d times, want once", n)
+	}
+
+	// Scrolled past, the title moves up to the top line, so it is never
+	// out of sight.
+	for i := range 40 {
+		press(a, "R", fmt.Sprintf("reply %d", i), "ctrl+s")
+	}
+	press(a, "G")
+	rows = strings.Split(screen(a), "\n")
+	if !strings.Contains(rows[2], "general › What the title says") {
+		t.Fatalf("scrolled down, the top line should carry the title: %q", rows[2])
+	}
+	press(a, "g")
+	if rows = strings.Split(screen(a), "\n"); strings.Contains(rows[2], "What the title says") {
+		t.Fatalf("back at the top, the title is in the post again: %q", rows[2])
+	}
+	dump(t, "13-open-post", a)
+}

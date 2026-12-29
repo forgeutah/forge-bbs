@@ -191,3 +191,37 @@ func TestListsShowEachPostWhole(t *testing.T) {
 		t.Error("notifications should be rows without the posts' text")
 	}
 }
+
+// A post's page leads with who wrote it and when, then its title, then what
+// it says; the count of replies comes after the post, above them.
+func TestPostPageLeadsWithAuthorThenTitle(t *testing.T) {
+	s := newSite(t)
+	var made wireCreated
+	s.api(mia, "POST", "/api/v1/boards/general/threads", map[string]any{"title": "What the title says", "kind": "question", "body": "what the post says"}, &made)
+	s.api(sam, "POST", "/api/v1/threads/"+itoa(made.ID)+"/replies", map[string]any{"body": "what the reply says"}, nil)
+	page := s.get(mia, "/t/"+itoa(made.ID)).Body.String()
+	order := []string{
+		`<a data-back href="/b/general">general</a>`,
+		`<a class="at" href="/u/mia">@mia</a>`,
+		`<h1 class="post-title">What the title says</h1>`,
+		`what the post says`,
+		`? needs an answer`,
+		`1 reply`,
+		`<a class="at" href="/u/sam">@sam</a>`,
+		`what the reply says`,
+	}
+	last := -1
+	for _, want := range order {
+		at := strings.Index(page, want)
+		if at < 0 {
+			t.Fatalf("the page is missing %s", want)
+		}
+		if at < last {
+			t.Errorf("%s comes too early on the page", want)
+		}
+		last = at
+	}
+	if n := strings.Count(page, "<h1"); n != 1 {
+		t.Errorf("%d headings, want the title alone", n)
+	}
+}

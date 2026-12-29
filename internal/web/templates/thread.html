@@ -1,15 +1,11 @@
 {{define "main"}}{{with .Data}}
 {{$t := .T}}{{$can := .CanAccept}}
 <header class="head">
-  <p class="crumb"><a data-back href="/b/{{.T.BoardSlug}}">{{.T.BoardSlug}}</a> ›</p>
-  <div class="head-line">
-    <h1>{{.T.Title}}</h1>
-  </div>
+  <p class="crumb"><a data-back href="/b/{{.T.BoardSlug}}">{{.T.BoardSlug}}</a></p>
 </header>
 <div class="thread">
 <div class="thread-main">
 <div id="posts" data-live="thread:{{.T.ID}} preview">
-  <p class="state">{{if .T.Answered}}<span class="green">✓ answered</span> · {{else if eq .T.Kind "question"}}<span class="amber">? needs an answer</span> · {{else if eq .T.Kind "show"}}<span class="cyan">◆ show-and-tell</span> · {{end}}<span class="dim">{{plural .T.Replies "reply" "replies"}}</span></p>
   {{range .Posts}}
   <article class="post d{{.Depth}}{{if .Answer}} answer{{end}}" id="p{{.ID}}">
     <header class="post-head">
@@ -18,6 +14,7 @@
       {{if .Answer}}<span class="green">✓ answer</span>{{end}}
       {{if .Helpful}}<span class="dim">· {{plural .Helpful "person" "people"}} found this helpful{{if .MarkedByMe}} <span class="green">(you)</span>{{end}}</span>{{end}}
     </header>
+    {{if .Opening}}<h1 class="post-title">{{$t.Title}}</h1>{{end}}
     {{.Body}}
     {{template "previews" .Previews}}
     <footer class="post-actions">
@@ -34,6 +31,9 @@
       {{end}}
     </footer>
   </article>
+  {{if .Opening}}
+  <p class="state">{{if $t.Answered}}<span class="green">✓ answered</span> · {{else if eq $t.Kind "question"}}<span class="amber">? needs an answer</span> · {{else if eq $t.Kind "show"}}<span class="cyan">◆ show-and-tell</span> · {{end}}<span class="dim">{{plural $t.Replies "reply" "replies"}}</span></p>
+  {{end}}
   {{end}}
 </div>
 <form class="compose" id="reply" method="post" action="/t/{{.T.ID}}/reply">
