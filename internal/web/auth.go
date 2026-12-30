@@ -99,7 +99,13 @@ func (s *Server) fromProxy(r *http.Request) (id store.Identity, reason string) {
 	if v := r.Header.Get(headerVersion); v != "" && v != contractVersion {
 		return id, "unsupported contract version"
 	}
-	if s.cfg.SlackTeamID != "" && r.Header.Get(headerSlackTeamID) != s.cfg.SlackTeamID {
+	// The workspace check is for members who signed in with Slack. One who
+	// signed in to forge-proxy with LinkKeys alone has no Slack identity:
+	// the proxy sends both Slack headers empty for them, and there is no
+	// workspace to check. Either header present makes it a Slack member,
+	// and then the team must be the configured one.
+	team, slackUser := r.Header.Get(headerSlackTeamID), r.Header.Get(headerSlackUserID)
+	if s.cfg.SlackTeamID != "" && (team != "" || slackUser != "") && team != s.cfg.SlackTeamID {
 		return id, "wrong team"
 	}
 	userID, err := strconv.ParseInt(r.Header.Get(headerUserID), 10, 64)

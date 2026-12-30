@@ -140,15 +140,35 @@ func wantBody(t *testing.T, w *httptest.ResponseRecorder, code int, parts ...str
 	}
 }
 
+// A member who signed in to forge-proxy with LinkKeys alone has no Slack
+// identity: both Slack headers arrive empty. The workspace check is for
+// Slack members and does not turn them away.
+func TestMemberWithoutSlackIsAdmitted(t *testing.T) {
+	s := newSite(t)
+	w := s.do(request(http.MethodGet, "/", mia, nil, map[string]string{
+		headerSlackTeamID: "", headerSlackUserID: "", headerAvatar: "", headerEmail: "",
+	}))
+	// A first visit is admitted by being sent to the welcome page.
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/welcome" {
+		t.Fatalf("status = %d to %q, want the welcome redirect; body: %s", w.Code, w.Header().Get("Location"), w.Body.String())
+	}
+	if n := s.members(); n != 1 {
+		t.Errorf("members = %d, want 1", n)
+	}
+}
+
 // A request that fails any part of the proxy contract sees no page and
 // creates no member.
 func TestBrokenContractGets401AndNothingElse(t *testing.T) {
 	cases := map[string]map[string]string{
-		"no secret":           {headerSecret: ""},
-		"wrong secret":        {headerSecret: "not-the-secret-not-the-secret-not-the"},
-		"secret prefix":       {headerSecret: testSecret[:10]},
-		"wrong team":          {headerSlackTeamID: "T0OTHER"},
+		"no secret":     {headerSecret: ""},
+		"wrong secret":  {headerSecret: "not-the-secret-not-the-secret-not-the"},
+		"secret prefix": {headerSecret: testSecret[:10]},
+		"wrong team":    {headerSlackTeamID: "T0OTHER"},
+		// A Slack member with no team, or a team with no Slack member, is
+		// not someone the proxy sends: neither passes as a LinkKeys member.
 		"no team":             {headerSlackTeamID: ""},
+		"wrong team, no user": {headerSlackTeamID: "T0OTHER", headerSlackUserID: ""},
 		"unknown contract":    {headerVersion: "2"},
 		"non-numeric user id": {headerUserID: "abc"},
 		"missing user id":     {headerUserID: ""},

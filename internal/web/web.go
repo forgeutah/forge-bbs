@@ -37,7 +37,9 @@ type Config struct {
 	// ProxySecrets are the accepted values of X-Forge-Proxy-Secret. More
 	// than one lets the secret be rotated without downtime.
 	ProxySecrets []string
-	// SlackTeamID, when set, must match X-Forge-Slack-Team-Id.
+	// SlackTeamID, when set, must match X-Forge-Slack-Team-Id for a member
+	// who signed in with Slack. A member with no Slack identity (signed in
+	// to forge-proxy with LinkKeys alone) is not checked against it.
 	SlackTeamID string
 	// PublicURL is the address members type, such as
 	// https://board.forgeut.dev. forge-proxy rewrites the Host header, so
