@@ -188,6 +188,12 @@ type wirePost struct {
 	// reply to the thread, and so on. It is not capped.
 	Depth   int  `json:"depth"`
 	Opening bool `json:"opening"`
+	// Deleted is true for a reply that was deleted but still has replies
+	// under it: a place holder, with no author and no body. CanDelete says
+	// whether this member may delete the post: it is theirs, or they
+	// moderate.
+	Deleted   bool `json:"deleted,omitempty"`
+	CanDelete bool `json:"can_delete,omitempty"`
 	// Answer is always false: see wireThread.Answered.
 	Answer    bool  `json:"answer"`
 	Mine      bool  `json:"mine"`

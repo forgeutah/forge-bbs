@@ -93,7 +93,9 @@ func threadHandles(a *App, to *store.Post) []string {
 		out = append(out, to.AuthorHandle)
 	}
 	for _, p := range a.threads.posts {
-		out = append(out, p.AuthorHandle)
+		if !p.Deleted {
+			out = append(out, p.AuthorHandle)
+		}
 	}
 	return out
 }

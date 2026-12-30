@@ -839,3 +839,44 @@ func TestLoginIntroPlaysThenHandsOver(t *testing.T) {
 		t.Fatalf("a key did not skip the intro: the app took %v to appear", took)
 	}
 }
+
+// "forge-bbs moderator" on the server makes a moderator when nobody has the
+// admin role to do it from inside.
+func TestModeratorCommand(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("FORGE_BBS_DATA_DIR", dir)
+	var out strings.Builder
+	if err := moderatorCommand([]string{"dana"}, &out); err == nil || !strings.Contains(err.Error(), "no database") {
+		t.Fatalf("with no database: %v", err)
+	}
+	st, err := store.Open(filepath.Join(dir, "bbs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	dana, err := st.UpsertMember(t.Context(), store.Identity{ForgeUserID: 1, Email: "dana@example.com", Name: "dana"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range [][]string{nil, {"dana", "maybe"}, {"dana", "on", "extra"}} {
+		if err := moderatorCommand(bad, &out); err == nil || !strings.Contains(err.Error(), "usage") {
+			t.Errorf("%v: %v, want the usage", bad, err)
+		}
+	}
+	if err := moderatorCommand([]string{"nobody"}, &out); err == nil || !strings.Contains(err.Error(), "nobody here goes by @nobody") {
+		t.Errorf("an unknown handle: %v", err)
+	}
+	// While the server has the database open, as it will.
+	if err := moderatorCommand([]string{"@dana"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := st.Member(t.Context(), dana.ID); !m.Moderator || !strings.Contains(out.String(), "@dana is a moderator now") {
+		t.Fatalf("dana = %+v, said %q", m, out.String())
+	}
+	if err := moderatorCommand([]string{"dana", "off"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ := st.Member(t.Context(), dana.ID); m.Moderator {
+		t.Fatal("dana is still a moderator")
+	}
+}

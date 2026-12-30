@@ -43,6 +43,7 @@ func (s *Server) apiRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/v1/threads/{id}", s.apiThread)
 	mux.HandleFunc("POST /api/v1/threads/{id}/replies", s.apiReply)
 	mux.HandleFunc("POST /api/v1/threads/{id}/helpful", s.apiHelpful)
+	mux.HandleFunc("POST /api/v1/threads/{id}/delete", s.apiDelete)
 	mux.HandleFunc("GET /api/v1/chat", s.apiRooms)
 	mux.HandleFunc("GET /api/v1/chat/{room}", s.apiChat)
 	mux.HandleFunc("POST /api/v1/chat/{room}", s.apiSay)
@@ -398,10 +399,11 @@ func (s *Server) apiThread(w http.ResponseWriter, r *http.Request) {
 			ID: p.ID, ParentID: p.ParentID, Author: p.AuthorHandle, AuthorHelps: p.AuthorHelps,
 			Body: p.Body, Blocks: append([]forum.Block{}, forum.Body(p.Body)...), Previews: toPreviews(previews[p.ID]),
 			Helpful: p.Helpful, MarkedByMe: p.MarkedByMe,
-			Depth: depth[i], Opening: i == 0, Mine: p.AuthorID == m.ID,
+			Depth: depth[i], Opening: i == 0, Mine: p.AuthorID == m.ID && !p.Deleted,
+			Deleted: p.Deleted, CanDelete: m.CanDelete(p),
 			CreatedAt: p.CreatedAt.Unix(),
 		})
-		if !seen[p.AuthorHandle] {
+		if !p.Deleted && !seen[p.AuthorHandle] {
 			seen[p.AuthorHandle] = true
 			out.People = append(out.People, wirePerson{Handle: p.AuthorHandle, Helps: p.AuthorHelps})
 		}
@@ -476,6 +478,52 @@ func (s *Server) apiHelpful(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// apiDelete (POST /api/v1/threads/{id}/delete, body {"post": id}) deletes a
+// post or reply the member wrote, or any if they moderate. Deleting the
+// opening post deletes the thread; the answer says which happened.
+func (s *Server) apiDelete(w http.ResponseWriter, r *http.Request) {
+	t, ok := s.apiThreadByID(w, r)
+	if !ok {
+		return
+	}
+	var in struct {
+		Post int64 `json:"post"`
+	}
+	if !readJSON(w, r, &in) {
+		return
+	}
+	m := me(r)
+	// The post has to be in the thread the address names, and that is
+	// settled before anything is deleted.
+	posts, err := s.st.Posts(r.Context(), m.ID, t.ID)
+	if err != nil {
+		s.apiFail(w, r, err)
+		return
+	}
+	found := false
+	for _, p := range posts {
+		found = found || (p.ID == in.Post && !p.Deleted)
+	}
+	if !found {
+		apiNotFound(w, "That is not in this post. It may have been deleted already.")
+		return
+	}
+	_, whole, err := s.st.DeletePost(r.Context(), in.Post, m)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		apiNotFound(w, "That is not in this post. It may have been deleted already.")
+		return
+	case errors.Is(err, store.ErrNotYours):
+		apiInvalid(w, sentence(err))
+		return
+	case err != nil:
+		s.apiFail(w, r, err)
+		return
+	}
+	s.hub.Publish(hub.Event{Kind: hub.Thread, BoardID: t.BoardID, ThreadID: t.ID, MemberID: m.ID})
+	writeJSON(w, http.StatusOK, map[string]bool{"thread_deleted": whole})
+}
+
 // apiOnPost runs an action on one reply of a thread. The reply has to be in
 // the thread the address names. What the store refuses (your own post, not
 // your thread) comes back as the reason.
@@ -498,7 +546,7 @@ func (s *Server) apiOnPost(w http.ResponseWriter, r *http.Request, do func(t *st
 	}
 	found := false
 	for _, p := range posts {
-		found = found || p.ID == in.Post
+		found = found || (p.ID == in.Post && !p.Deleted)
 	}
 	if !found {
 		apiNotFound(w, "That reply is not in this post.")

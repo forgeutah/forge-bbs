@@ -500,6 +500,28 @@ func (a *App) commands() []*command {
 		yank.each = func(o string) string { return "Copy link " + o }
 	}
 
+	// Deleting is offered on a post or reply the member may delete. By name
+	// it asks, as the D key does; :delete! is the answer given in advance.
+	if a.tab == tabThreads && !t.dir && a.compose == nil && a.profile == nil {
+		del := add("Delete the selected post or reply", "delete del", "D", func(_ string, bang bool) tea.Cmd {
+			if bang {
+				a.askDelete() // sets what is being asked about
+			}
+			a.askDelete()
+			return nil
+		})
+		var mine bool
+		switch cur := t.current(); {
+		case t.open != nil:
+			mine = a.me.CanDelete(t.post())
+		case cur != nil && t.mode != viewNotes:
+			mine = cur.AuthorID == a.me.ID || a.me.CanModerate()
+		}
+		if !mine {
+			del.off = msgNotDeletable
+		}
+	}
+
 	onList := a.tab == tabThreads && t.open == nil && !t.dir
 	n := add("New post", "new n", "n", func(string, bool) tea.Cmd { return t.update(a, keyOf('n')) })
 	if !onList || t.mode != viewBoard || t.board() == nil {
