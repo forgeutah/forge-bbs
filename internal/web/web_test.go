@@ -262,10 +262,9 @@ func TestProfileRefusesATakenHandleAndKeepsTheForm(t *testing.T) {
 	wantBody(t, w, http.StatusUnprocessableEntity, "That handle is taken.", `value="rust"`)
 }
 
-// The whole loop: post, reply, nested reply, notification, helpful, answer.
-func TestPostReplyNotifyAndAccept(t *testing.T) {
+// The whole loop: post, reply, nested reply, notification, helpful.
+func TestPostReplyNotifyAndHelpful(t *testing.T) {
 	s := newSite(t)
-	ctx := context.Background()
 	s.get(mia, "/boards")
 	s.get(sam, "/boards")
 
@@ -309,28 +308,29 @@ func TestPostReplyNotifyAndAccept(t *testing.T) {
 	wantBody(t, s.get(sam, "/notifications"), http.StatusOK, `href="/t/1#p3"`, "1 reply, 1 mention", "@mia", "1 new")
 	// Opening the thread reads it.
 	page := s.get(sam, "/t/1")
-	wantBody(t, page, http.StatusOK, "Which sqlite driver?", "needs an answer", `class="post d2"`,
+	wantBody(t, page, http.StatusOK, "Which sqlite driver?", "? question", `class="post d2"`,
 		"&lt;script&gt;alert(1)&lt;/script&gt;", `<a class="at ref" href="/u/sam">@sam</a>`)
 	if strings.Contains(page.Body.String(), "<script>alert") {
 		t.Fatal("a post's HTML was not escaped")
 	}
 	wantBody(t, s.get(sam, "/notifications"), http.StatusOK, "nothing new")
 
-	// Sam cannot accept an answer on Mia's thread, or mark his own reply.
-	s.post(sam, "/t/1/answer", url.Values{"post": {"2"}})
+	// Sam cannot mark his own reply. Mia can.
 	s.post(sam, "/t/1/helpful", url.Values{"post": {"2"}})
-	th, _ := s.st.Thread(ctx, 1, 1)
-	if th.Answered() {
-		t.Fatal("someone other than the author accepted an answer")
-	}
-	if strings.Contains(page.Body.String(), "accept as answer") {
-		t.Error("sam is offered accept on a thread that is not his")
-	}
-
 	s.post(mia, "/t/1/helpful", url.Values{"post": {"2"}})
-	s.post(mia, "/t/1/answer", url.Values{"post": {"2"}})
-	wantBody(t, s.get(mia, "/t/1"), http.StatusOK, "✓ answered", "1 person found this helpful", "not the answer")
-	wantBody(t, s.get(mia, "/b/general"), http.StatusOK, "@mia · answered · 2 replies")
+	wantBody(t, s.get(mia, "/t/1"), http.StatusOK, "1 person found this helpful")
+	wantBody(t, s.get(mia, "/b/general"), http.StatusOK, "@mia · question · 2 replies")
+
+	// Nobody accepts an answer: that is not something a post has. The
+	// page does not offer it, and the address it used to post to is gone.
+	for _, who := range []person{mia, sam} {
+		if body := s.get(who, "/t/1").Body.String(); strings.Contains(body, "answer") {
+			t.Errorf("%s's page still speaks of answers", who.name)
+		}
+	}
+	if w := s.do(request(http.MethodPost, "/t/1/answer", mia, url.Values{"post": {"2"}}, nil)); w.Code != http.StatusNotFound {
+		t.Errorf("POST /t/1/answer = %d, want 404", w.Code)
+	}
 }
 
 func TestActionsOnAPostFromAnotherThreadAreRefused(t *testing.T) {
@@ -339,9 +339,9 @@ func TestActionsOnAPostFromAnotherThreadAreRefused(t *testing.T) {
 	s.post(mia, "/b/general/new", url.Values{"title": {"one"}, "body": {"a"}})
 	s.post(mia, "/b/general/new", url.Values{"title": {"two"}, "body": {"b"}})
 	s.post(sam, "/t/2/reply", url.Values{"body": {"in two"}}) // post 3
-	w := s.do(request(http.MethodPost, "/t/1/answer", mia, url.Values{"post": {"3"}}, nil))
+	w := s.do(request(http.MethodPost, "/t/1/helpful", mia, url.Values{"post": {"3"}}, nil))
 	if w.Code != http.StatusNotFound {
-		t.Errorf("answering thread 1 with a reply from thread 2 = %d, want 404", w.Code)
+		t.Errorf("marking a reply from thread 2 on thread 1 = %d, want 404", w.Code)
 	}
 }
 
@@ -425,11 +425,12 @@ func TestChatRoomsComeWithJoinedBoards(t *testing.T) {
 	}
 	wantBody(t, s.get(mia, "/chat/go"), http.StatusOK, "hello &lt;b&gt;go&lt;/b&gt;", `data-live="chat:board:go"`)
 
-	// Someone named in a message is marked apart from the message's author.
-	s.do(request(http.MethodPost, "/chat/go", mia, url.Values{"body": {"thanks @sam, not a@b.co"}}, nil))
+	// Someone named in a message is marked apart from the message's
+	// author, and an address in one can be followed.
+	s.do(request(http.MethodPost, "/chat/go", mia, url.Values{"body": {"thanks @sam, not a@b.co, see https://go.dev."}}, nil))
 	wantBody(t, s.get(mia, "/chat/go"), http.StatusOK,
 		`<a class="at" href="/u/mia">@mia</a>`,
-		`thanks <a class="at ref" href="/u/sam">@sam</a>, not a@b.co`)
+		`thanks <a class="at ref" href="/u/sam">@sam</a>, not a@b.co, see <a href="https://go.dev" rel="noopener noreferrer nofollow">https://go.dev</a>.`)
 }
 
 func TestChatBecomesAPostDraft(t *testing.T) {

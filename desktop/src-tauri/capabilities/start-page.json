@@ -1,0 +1,18 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "start-page",
+  "description": "What the page built into the app may ask the shell to do: open forge-proxy's sign-in in the member's browser. Nothing else.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://auth.forgeut.dev/auth/app/start?*"
+        }
+      ]
+    }
+  ]
+}

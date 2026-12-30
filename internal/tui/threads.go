@@ -2,6 +2,8 @@ package tui
 
 import (
 	"fmt"
+	"image"
+	"math"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -36,7 +38,11 @@ type threadsView struct {
 	noteRows []noteRow
 	unseen   int
 
-	preview []*store.Post
+	// listScroll is how many lines of the list's cards are above the
+	// screen. listPreviews are what the links in the listed posts lead to,
+	// by thread.
+	listScroll   int
+	listPreviews map[int64][]*store.Preview
 
 	open *store.Thread
 	// all is every post in the open thread, oldest first.
@@ -54,6 +60,16 @@ type threadsView struct {
 	scroll int
 	// reserve is how many rows at the bottom the inline reply box is using.
 	reserve int
+	// titleEnd is the line after the title in the open thread's lines, as
+	// last laid out. Zero when the opening post is not among them.
+	titleEnd int
+
+	// previews are what the links in the open thread's posts lead to, by
+	// post.
+	previews map[int64][]*store.Preview
+	// pics are the pictures this session has drawn, decoded, by name:
+	// the list's and the open thread's.
+	pics map[string]image.Image
 }
 
 func (t *threadsView) board() *store.Board {
@@ -227,12 +243,12 @@ func (t *threadsView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	switch key {
+	case "y":
+		return a.copyLink("")
 	case "j", "down":
-		t.ti = clamp(t.ti+1, 0, len(t.list)-1)
-		a.reloadPreview()
+		t.moveCard(a, 1)
 	case "k", "up":
-		t.ti = clamp(t.ti-1, 0, len(t.list)-1)
-		a.reloadPreview()
+		t.moveCard(a, -1)
 	case "h", "left", "esc", "shift+tab":
 		t.focus = focusBoards
 	case "enter", "l", "right":
@@ -254,14 +270,20 @@ func (t *threadsView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 	return nil
 }
 
-func (t *threadsView) moveBoard(a *App, d int) {
+// sideAt is where the left column's cursor is, and how many stops it has.
+func (t *threadsView) sideAt() (at, n int) {
 	stops := t.sideStops()
-	at := 0
 	for i, s := range stops {
 		if s.mode == t.mode && (s.mode != viewBoard || s.bi == t.bi) {
 			at = i
 		}
 	}
+	return at, len(stops)
+}
+
+func (t *threadsView) moveBoard(a *App, d int) {
+	stops := t.sideStops()
+	at, _ := t.sideAt()
 	next := stops[clamp(at+d, 0, len(stops)-1)]
 	if next == stops[at] {
 		return
@@ -466,17 +488,19 @@ func (t *threadsView) updateOpen(a *App, msg tea.KeyPressMsg) tea.Cmd {
 			t.pi, t.scroll = min(1, len(t.posts)-1), 0
 			t.keepVisible(a)
 		}
+	case "y":
+		return a.copyLink("")
 	case "j", "down":
-		t.pi = clamp(t.pi+1, 0, len(t.posts)-1)
-		t.keepVisible(a)
+		t.movePost(a, 1)
 	case "k", "up":
-		t.pi = clamp(t.pi-1, 0, len(t.posts)-1)
-		t.keepVisible(a)
+		t.movePost(a, -1)
 	case "g", "home":
-		t.pi = 0
+		// To the very top and the very bottom, of a post taller than the
+		// screen too.
+		t.pi, t.scroll = 0, 0
 		t.keepVisible(a)
 	case "G", "end":
-		t.pi = len(t.posts) - 1
+		t.pi, t.scroll = len(t.posts)-1, math.MaxInt32
 		t.keepVisible(a)
 	case "r", "R":
 		// r answers the selected post, so replies can chain as deep as the
@@ -498,15 +522,6 @@ func (t *threadsView) updateOpen(a *App, msg tea.KeyPressMsg) tea.Cmd {
 			a.hub.Publish(hub.Event{Kind: hub.Thread, BoardID: t.open.BoardID, ThreadID: t.open.ID, MemberID: a.me.ID})
 			a.reloadPosts()
 		}
-	case "a":
-		if p := t.post(); p != nil {
-			if err := a.st.SetAnswer(a.ctx, t.open.ID, p.ID, a.me); err != nil {
-				a.fail(err)
-				break
-			}
-			a.hub.Publish(hub.Event{Kind: hub.Thread, BoardID: t.open.BoardID, ThreadID: t.open.ID, MemberID: a.me.ID})
-			a.reloadPosts()
-		}
 	}
 	return nil
 }
@@ -517,8 +532,6 @@ func glyph(t *store.Thread) string {
 	switch {
 	case t.Unread:
 		return sFlame.Render("●")
-	case t.Answered():
-		return sGreen.Render("✓")
 	case t.Kind == store.KindShow:
 		return sCyan.Render("◆")
 	case t.Kind == store.KindQuestion:
@@ -537,14 +550,8 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 		return t.viewDir(a)
 	}
 	h := a.bodyH()
-	bw := 22
-	rest := a.w - bw - 1
-	lw := rest
-	pw := 0
-	if rest >= 76 {
-		lw = clamp(rest*45/100, 36, 52)
-		pw = rest - lw - 1
-	}
+	bw := listBoards
+	lw, _ := t.listDims(a)
 
 	// Left column: the feed and notifications, then the member's boards.
 	sideRow := func(name string, count int, here, bright bool) string {
@@ -611,6 +618,18 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 	if len(t.list) == 0 {
 		ll = append(ll, "", " "+sDim.Render(empty[0]), " "+sDim.Render(empty[1]))
 	}
+	if t.mode != viewNotes {
+		// Cards, as many lines of them as fit, from where the list is
+		// scrolled to.
+		lines, _, shots := t.cards(a, lw)
+		top, room := len(ll), h-2-len(ll)
+		from := min(t.listScroll, len(lines))
+		to := min(from+room, len(lines))
+		if len(t.list) > 0 {
+			ll = append(ll, lines[from:to]...)
+			a.shots = t.place(a, shots, bw+1, bodyTop+top, from, lw, to-from)
+		}
+	}
 	now := a.now()
 	inNotes := t.mode == viewNotes && len(t.notes) == len(t.list)
 	// Notifications are grouped by board: a heading where the board changes.
@@ -647,7 +666,7 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 			break
 		}
 	}
-	for i := first; i < len(t.list) && len(ll) < h-2; i++ {
+	for i := first; t.mode == viewNotes && i < len(t.list) && len(ll) < h-2; i++ {
 		th := t.list[i]
 		if head, starts := heading(i); starts || (inNotes && i == first) {
 			ll = append(ll, head)
@@ -682,7 +701,7 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 	for len(ll) < h-2 {
 		ll = append(ll, "")
 	}
-	legend := " " + sFlame.Render("●") + sDim.Render(" new  ") + sGreen.Render("✓") + sDim.Render(" answered  ") + sAmber.Render("?") + sDim.Render(" open question  ") + sCyan.Render("◆") + sDim.Render(" show")
+	legend := " " + sFlame.Render("●") + sDim.Render(" new  ") + sAmber.Render("?") + sDim.Render(" question  ") + sCyan.Render("◆") + sDim.Render(" show")
 	if inNotes {
 		legend = " " + sFlame.Render("●") + sDim.Render(" new  · read, kept for 30 days  ") + sStrong.Render("m") + sDim.Render(" mark all read")
 	}
@@ -690,58 +709,10 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 
 	cols := [][]string{column(bl, bw, h), column(ll, lw, h)}
 
-	// Preview.
-	if pw > 0 {
-		var pl []string
-		if cur := t.current(); cur != nil && len(t.preview) > 0 {
-			inner := min(pw-2, 88) // keep lines readable on very wide terminals
-			for _, l := range wrap(cur.Title, inner) {
-				pl = append(pl, " "+sStrong.Render(l))
-			}
-			pl = append(pl, " "+sDim.Render(plural(cur.Replies, "reply", "replies")), sLine.Render(strings.Repeat("─", pw)))
-			// The whole thread, in the order and nesting it has when open.
-			// It is not scrollable here: what does not fit is counted in
-			// the footer, and enter opens it.
-			posts, depth := threadTree(t.preview)
-			shown := 0
-			for i, p := range posts {
-				indent := strings.Repeat(" ", clamp(2*depth[i], 0, min(8, max(inner-24, 0))))
-				head := sCyan.Render("@"+p.AuthorHandle) + sDim.Render(" · "+ago(p.CreatedAt, now))
-				if p.ID == cur.AnswerPostID {
-					head += "  " + sGreen.Render("✓ answer")
-				}
-				block := []string{" " + indent + head}
-				for _, l := range renderBody(p.Body, inner-len(indent)) {
-					block = append(block, " "+indent+l)
-				}
-				// Room for this post, plus the footer row.
-				if len(pl)+len(block) > h-1 && shown > 0 {
-					break
-				}
-				pl = append(pl, block...)
-				shown++
-				if i < len(posts)-1 {
-					pl = append(pl, sLine.Render(strings.Repeat("─", pw)))
-				}
-			}
-			// Footer pinned to the bottom of the preview.
-			for len(pl) < h-1 {
-				pl = append(pl, "")
-			}
-			foot := sStrong.Render("enter") + sDim.Render(" to open")
-			switch more := len(posts) - shown; {
-			case more > 0:
-				foot = sDim.Render("↓ "+plural(more, "more reply", "more replies")+" · ") + foot
-			case len(pl) > h-1:
-				// One long post ran past the bottom.
-				foot = sDim.Render("↓ more · ") + foot
-			}
-			pl = append(pl[:h-1], " "+foot)
-		}
-		cols = append(cols, column(pl, pw, h))
-	}
-
 	hints := []hint{{"j/k", "move"}, {"enter", "open"}, {"n", "new post"}, {"b", "all boards"}, {"m", "mark read"}}
+	if t.focus == focusList && len(a.selectedLinks()) > 0 {
+		hints = append(hints, hint{"y", "copy link"})
+	}
 	if t.focus == focusBoards {
 		hints = append(hints, hint{"space", "join/leave"})
 	} else {
@@ -768,6 +739,7 @@ const foldDepth = 4
 
 func (t *threadsView) closeThread() {
 	t.open, t.all, t.roots, t.posts, t.depth, t.folded = nil, nil, nil, nil, nil, nil
+	t.previews = nil
 }
 
 // subTree is threadTree for part of a thread: the post root and what is
@@ -827,7 +799,14 @@ func subTree(all []*store.Post, root int64, limit int) (posts []*store.Post, dep
 // layout renders the open thread into lines and records where each post
 // starts, so the selected post can be scrolled into view.
 func (t *threadsView) layout(a *App, w int) (lines []string, starts []int) {
+	lines, starts, _ = t.layoutShots(a, w)
+	return lines, starts
+}
+
+// layoutShots is layout, and also where the pictures in the thread go.
+func (t *threadsView) layoutShots(a *App, w int) (lines []string, starts []int, shots []shot) {
 	now := a.now()
+	t.titleEnd = 0
 	inner := min(w-4, 100)
 	if len(t.roots) > 0 && len(t.posts) > 0 {
 		// Stepped into a reply: say so, and how to get back.
@@ -836,16 +815,10 @@ func (t *threadsView) layout(a *App, w int) (lines []string, starts []int) {
 	for i, p := range t.posts {
 		starts = append(starts, len(lines))
 		mark := "  "
-		switch {
-		case i == t.pi:
+		if i == t.pi {
 			mark = sFlame.Render("▌") + " "
-		case p.ID == t.open.AnswerPostID:
-			mark = sGreen.Render("│") + " "
 		}
 		head := sCyan.Render("@"+p.AuthorHandle) + sDim.Render(" · "+ago(p.CreatedAt, now))
-		if p.ID == t.open.AnswerPostID {
-			head += "  " + sGreen.Render("✓ answer")
-		}
 		if p.Helpful > 0 {
 			word := plural(p.Helpful, "person", "people")
 			head += sDim.Render("  · " + word + " found this helpful")
@@ -859,8 +832,29 @@ func (t *threadsView) layout(a *App, w int) (lines []string, starts []int) {
 		}
 		indent := strings.Repeat(" ", clamp(2*d, 0, min(maxIndent, max(inner-30, 0))))
 		lines = append(lines, mark+indent+head)
+		if i == 0 && len(t.roots) == 0 {
+			// The opening post reads as a post does anywhere: who and
+			// when, then its title, then what it says.
+			for _, l := range wrap(t.open.Title, inner) {
+				lines = append(lines, mark+sStrong.Render(l))
+			}
+			t.titleEnd = len(lines)
+			lines = append(lines, mark)
+		}
 		for _, l := range renderBody(p.Body, inner-len(indent)) {
 			lines = append(lines, mark+indent+l)
+		}
+		if list := t.previews[p.ID]; len(list) > 0 {
+			// The mark is two cells wide, whichever one it is.
+			more, placed := t.previewLines(a, list, inner-len(indent), shotRows)
+			for _, s := range placed {
+				s.line += len(lines)
+				s.col += 2 + len(indent)
+				shots = append(shots, s)
+			}
+			for _, l := range more {
+				lines = append(lines, mark+indent+l)
+			}
 		}
 		if i < len(t.folded) && t.folded[i] > 0 {
 			more := sFlame.Render("▸ "+plural(t.folded[i], "more reply", "more replies")) + sDim.Render(" · enter to open")
@@ -873,7 +867,7 @@ func (t *threadsView) layout(a *App, w int) (lines []string, starts []int) {
 			lines = append(lines, "")
 		}
 	}
-	return lines, starts
+	return lines, starts, shots
 }
 
 func (t *threadsView) dims(a *App) (mainW, railW, viewH int) {
@@ -898,21 +892,22 @@ func (t *threadsView) keepVisible(a *App) {
 	if t.pi >= len(starts) {
 		return
 	}
-	start := starts[t.pi]
-	end := len(lines)
-	if t.pi+1 < len(starts) {
-		end = starts[t.pi+1]
+	t.scroll = settle(t.scroll, starts[t.pi], itemEnd(starts, t.pi, len(lines)), len(lines), viewH)
+}
+
+// movePost is j and k in an open thread: to the next reply, or, when the
+// selected one is taller than the screen, further through it first.
+func (t *threadsView) movePost(a *App, d int) {
+	mainW, _, viewH := t.dims(a)
+	lines, starts := t.layout(a, mainW)
+	if t.pi < len(starts) {
+		if to, ok := stepIn(d, t.scroll, starts[t.pi], itemEnd(starts, t.pi, len(lines)), viewH); ok {
+			t.scroll = to
+			return
+		}
 	}
-	if end-start > viewH {
-		end = start + viewH
-	}
-	if start < t.scroll {
-		t.scroll = start
-	}
-	if end > t.scroll+viewH {
-		t.scroll = end - viewH
-	}
-	t.scroll = clamp(t.scroll, 0, max(len(lines)-viewH, 0))
+	t.pi = clamp(t.pi+d, 0, len(t.posts)-1)
+	t.keepVisible(a)
 }
 
 func (t *threadsView) viewOpen(a *App) (string, []hint, string) {
@@ -921,21 +916,27 @@ func (t *threadsView) viewOpen(a *App) (string, []hint, string) {
 	th := t.open
 
 	state := plural(th.Replies, "reply", "replies")
-	switch {
-	case th.Answered():
-		state = sGreen.Render("✓ answered") + sDim.Render(" · "+state)
-	case th.Kind == store.KindQuestion:
-		state = sAmber.Render("? needs an answer") + sDim.Render(" · "+state)
-	default:
+	if th.Kind == store.KindQuestion {
+		state = sAmber.Render("? question") + sDim.Render(" · "+state)
+	} else {
 		state = sDim.Render(state)
 	}
+	lines, _, shots := t.layoutShots(a, mainW)
+	// The title is the opening post's second line. The top line names the
+	// board, and carries the title only once that has scrolled away, or
+	// when the replies on screen are a step inside the thread.
+	crumb := " " + sDim.Render(th.BoardSlug)
+	if t.scroll >= t.titleEnd {
+		crumb = " " + sDim.Render(th.BoardSlug+" › ") + sStrong.Render(th.Title)
+	}
 	ml := []string{
-		between(" "+sDim.Render(th.BoardSlug+" › ")+sStrong.Render(th.Title), state+" ", mainW),
+		between(crumb, state+" ", mainW),
 		sLine.Render(strings.Repeat("─", mainW)),
 	}
-	lines, _ := t.layout(a, mainW)
 	end := min(t.scroll+viewH, len(lines))
 	ml = append(ml, lines[min(t.scroll, len(lines)):end]...)
+	// The thread's lines start under the title and its rule.
+	a.shots = t.place(a, shots, 0, bodyTop+2, t.scroll, mainW, max(end-t.scroll, 0))
 	for len(ml) < h-1 {
 		ml = append(ml, "")
 	}
@@ -952,7 +953,7 @@ func (t *threadsView) viewOpen(a *App) (string, []hint, string) {
 		if len(t.roots) > 0 {
 			back = "back up a level"
 		}
-		for _, k := range [][2]string{{"r", "reply to selected"}, {"R", "reply to original post (OP)"}, {"+", "mark helpful"}, {"a", "accept as answer"}, {"h", back}} {
+		for _, k := range [][2]string{{"r", "reply to selected"}, {"R", "reply to original post (OP)"}, {"+", "mark helpful"}, {"y", "copy a link"}, {"h", back}} {
 			rl = append(rl, " "+sStrong.Render(k[0])+"  "+sText.Render(k[1]))
 		}
 		rl = append(rl, "", " "+sLabel.Render("IN THIS POST"))
@@ -969,7 +970,10 @@ func (t *threadsView) viewOpen(a *App) (string, []hint, string) {
 		}
 		cols = append(cols, column(rl, railW, h))
 	}
-	hints := []hint{{"j/k", "next reply"}, {"r", "reply to this"}, {"R", "reply to OP"}, {"+", "helpful"}, {"a", "accept answer"}, {"h", "back"}}
+	hints := []hint{{"j/k", "next reply"}, {"r", "reply to this"}, {"R", "reply to OP"}, {"+", "helpful"}, {"h", "back"}}
+	if len(a.selectedLinks()) > 0 {
+		hints = append(hints[:4:4], hint{"y", "copy link"}, hint{"h", "back"})
+	}
 	if n := t.foldedAt(); n > 0 {
 		hints = append([]hint{{"enter", "open " + plural(n, "more reply", "more replies")}}, hints...)
 	}

@@ -1,0 +1,31 @@
+{
+  "$schema": "../gen/schemas/remote-schema.json",
+  "identifier": "bbs",
+  "description": "What the BBS's own pages may ask the shell to do: show a notification, and open a link in the member's browser. Nothing else, and no other site.",
+  "windows": [
+    "main"
+  ],
+  "local": false,
+  "remote": {
+    "urls": [
+      "https://bbs.forgeut.dev/*"
+    ]
+  },
+  "permissions": [
+    "notification:default",
+    {
+      "identifier": "opener:allow-open-url",
+      "allow": [
+        {
+          "url": "https://*"
+        },
+        {
+          "url": "http://*"
+        },
+        {
+          "url": "mailto:*"
+        }
+      ]
+    }
+  ]
+}

@@ -50,6 +50,7 @@ import (
 	"github.com/forgeutah/forge-bbs/internal/guard"
 	"github.com/forgeutah/forge-bbs/internal/hub"
 	"github.com/forgeutah/forge-bbs/internal/identity"
+	"github.com/forgeutah/forge-bbs/internal/preview"
 	"github.com/forgeutah/forge-bbs/internal/store"
 	"github.com/forgeutah/forge-bbs/internal/tui"
 	"github.com/forgeutah/forge-bbs/internal/web"
@@ -87,6 +88,17 @@ type config struct {
 	// Intro plays the login animation when a member connects. Members can
 	// turn it off for themselves; this turns it off for everyone.
 	Intro bool
+
+	// Previews fetches what the links in posts lead to and shows it under
+	// the post: a picture, or a page's title. FORGE_BBS_PREVIEWS=off
+	// leaves links as links and fetches nothing.
+	Previews bool
+
+	// Images, when set, is how every terminal is sent pictures, instead of
+	// asking each one what it can draw. For trying a terminal the check
+	// gets wrong; a terminal that does not speak the protocol shows nothing
+	// or garbage, so it is not for production.
+	Images tea.ImageProtocol
 
 	// AutoColor lets Bubble Tea guess each client's color depth. Off by
 	// default: SSH does not forward COLORTERM, so the guess is 256 colors
@@ -131,6 +143,7 @@ func loadConfig() (config, error) {
 		SSHCA:      strings.TrimSpace(os.Getenv("FORGE_BBS_SSH_CA")),
 		AutoColor:  os.Getenv("FORGE_BBS_COLORS") == "auto",
 		Intro:      os.Getenv("FORGE_BBS_INTRO") != "off",
+		Previews:   os.Getenv("FORGE_BBS_PREVIEWS") != "off",
 
 		LoginTimeout:  tui.DefaultLoginTimeout,
 		BanAfter:      3,
@@ -142,6 +155,19 @@ func loadConfig() (config, error) {
 		WebURL:      os.Getenv("FORGE_BBS_WEB_URL"),
 		AuthURL:     os.Getenv("FORGE_BBS_AUTH_URL"),
 		SSHHost:     env("FORGE_BBS_SSH_HOST", "bbs.forgeut.dev"),
+	}
+	switch v := os.Getenv("FORGE_BBS_IMAGES"); v {
+	case "":
+	case "kitty":
+		c.Images = tea.ImageProtocolKitty
+	case "iterm2":
+		c.Images = tea.ImageProtocolITerm2
+	case "sixel":
+		c.Images = tea.ImageProtocolSixel
+	case "blocks":
+		c.Images = tea.ImageProtocolHalfBlocks
+	default:
+		return c, fmt.Errorf("FORGE_BBS_IMAGES is %q: it is kitty, iterm2, sixel or blocks, or unset to ask each terminal", v)
 	}
 	for _, secret := range strings.Split(os.Getenv("FORGE_BBS_PROXY_SECRET"), ",") {
 		if secret = strings.TrimSpace(secret); secret != "" {
@@ -255,7 +281,7 @@ type server struct {
 
 // newServer wires the SSH server. It is separate from main so tests can run
 // a real server on a random port.
-func newServer(cfg config, st *store.Store, h *hub.Hub) (*server, error) {
+func newServer(cfg config, st *store.Store, h *hub.Hub, pv *preview.Service) (*server, error) {
 	// Behind the bastion every connection comes from forge-proxy, which has
 	// already checked the member's key: there is one caller to trust and
 	// nobody to ban. authority is nil in the other two modes.
@@ -325,7 +351,7 @@ func newServer(cfg config, st *store.Store, h *hub.Hub) (*server, error) {
 				return nil, err
 			}
 			bans.Clear(guard.Host(sess.RemoteAddr()))
-			app := tui.New(sess.Context(), st, h, member, width, height)
+			app := tui.New(sess.Context(), st, h, member, width, height).WithPreviews(pv)
 			unsubscribe := h.Subscribe(member.ID, member.Handle, func(e hub.Event) {
 				select {
 				case <-ready:
@@ -452,6 +478,9 @@ func newServer(cfg config, st *store.Store, h *hub.Hub) (*server, error) {
 		if !cfg.AutoColor {
 			opts = append(opts, tea.WithColorProfile(colorprofile.TrueColor))
 		}
+		if cfg.Images != tea.ImageProtocolAuto {
+			opts = append(opts, tea.WithImageProtocol(cfg.Images))
+		}
 		p = tea.NewProgram(model, opts...)
 		close(ready)
 		go func() {
@@ -531,7 +560,15 @@ func newServer(cfg config, st *store.Store, h *hub.Hub) (*server, error) {
 	return &server{Server: srv, restart: restart}, nil
 }
 
+// version is what this binary was built from. The build sets it from
+// scripts/version.sh (see deploy/deploy.sh); a plain `go build` leaves it.
+var version = "dev"
+
 func main() {
+	if len(os.Args) == 2 && (os.Args[1] == "version" || os.Args[1] == "--version") {
+		fmt.Println(version)
+		return
+	}
 	cfg, err := loadConfig()
 	if err != nil {
 		log.Fatal(err)
@@ -542,20 +579,30 @@ func main() {
 	}
 	defer st.Close()
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
 	h := hub.New()
-	srv, err := newServer(cfg, st, h)
+	// Link previews: what the links in posts lead to, fetched from here.
+	// Without them (pv is nil) a link is a link.
+	var pv *preview.Service
+	if cfg.Previews {
+		if pv, err = preview.New(st, filepath.Join(cfg.DataDir, "media")); err != nil {
+			log.Fatal(err)
+		}
+		pv.OnChange = func() { h.Publish(hub.Event{Kind: hub.Preview}) }
+		pv.Start(ctx)
+	}
+	srv, err := newServer(cfg, st, h, pv)
 	if err != nil {
 		log.Fatal(err)
 	}
 	var site *http.Server
 	if cfg.webOn() {
-		if site, err = newWeb(cfg, st, h); err != nil {
+		if site, err = newWeb(cfg, st, h, pv); err != nil {
 			log.Fatal(err)
 		}
 	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	// Chat is the fast lane: sweep out anything past its seven days.
 	go func() {
@@ -576,7 +623,7 @@ func main() {
 	}()
 
 	go func() {
-		log.Info("forge-bbs listening", "addr", cfg.Addr, "dev", cfg.Dev)
+		log.Info("forge-bbs listening", "version", version, "addr", cfg.Addr, "dev", cfg.Dev)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, ssh.ErrServerClosed) {
 			log.Error("server stopped", "error", err)
 			stop()

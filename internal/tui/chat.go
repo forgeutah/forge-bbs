@@ -125,22 +125,27 @@ func (c *chatView) updateTyping(a *App, msg tea.KeyPressMsg) tea.Cmd {
 		c.switchRoom(a, -1)
 		return nil
 	case "enter":
-		text := strings.TrimSpace(c.input.Value())
-		if text == "" {
-			return nil
-		}
-		r := c.room()
-		if _, err := a.st.Say(a.ctx, r.key, a.me.ID, text); err != nil {
-			a.fail(err)
-			return nil
-		}
-		c.input.Reset()
-		c.at = mention{}
-		a.reloadChat()
-		a.hub.Publish(hub.Event{Kind: hub.Chat, Room: r.key, MemberID: a.me.ID})
-		return nil
+		return c.send(a)
 	}
 	return c.passthrough(a, msg)
+}
+
+// send says what is in the input to the room.
+func (c *chatView) send(a *App) tea.Cmd {
+	text := strings.TrimSpace(c.input.Value())
+	if text == "" {
+		return nil
+	}
+	r := c.room()
+	if _, err := a.st.Say(a.ctx, r.key, a.me.ID, text); err != nil {
+		a.fail(err)
+		return nil
+	}
+	c.input.Reset()
+	c.at = mention{}
+	a.reloadChat()
+	a.hub.Publish(hub.Event{Kind: hub.Chat, Room: r.key, MemberID: a.me.ID})
+	return nil
 }
 
 // update handles keys while the input does not have focus.

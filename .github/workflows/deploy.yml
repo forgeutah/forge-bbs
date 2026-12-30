@@ -1,14 +1,21 @@
-# Tests every pull request and every push to main.
+# Tests every pull request and every push to main, and deploys main to the
+# VM once its tests pass.
 #
-# It no longer deploys. The BBS moved from Fly.io to a VM on 2026-12-19, and
-# a merge must not bring the old Fly app back to life. Deploy to the VM from
-# a checkout with deploy/deploy.sh (see deploy/RUNBOOK.md).
+# A version tag (v0.3.0) deploys too, so that the running BBS carries the
+# new version and not "the one before, plus some commits". Only a tag on
+# the newest commit of main does: a tag anywhere else would put old code
+# back. The desktop workflow makes the release for the same tag.
+#
+# The deploy is deploy/deploy.sh, the same script a person runs from a
+# checkout (see deploy/RUNBOOK.md). It restarts the BBS: forge-proxy's
+# bastion brings members' SSH sessions back by itself.
 
-name: test
+name: test and deploy
 
 on:
   push:
     branches: [main]
+    tags: ["v[0-9]*"]
   pull_request:
 
 permissions:
@@ -24,3 +31,54 @@ jobs:
           go-version-file: go.mod
       - run: go vet ./...
       - run: go test -race ./...
+
+  deploy:
+    # Only main, only after its tests, and never for a pull request: a pull
+    # request must not be able to reach the key.
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref_type == 'tag')
+    needs: test
+    runs-on: ubuntu-latest
+    # One deploy at a time, in order. A deploy that has started is left to
+    # finish rather than cut off half way through installing.
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    env:
+      BBS_HOST: forge-bbs.exe.xyz
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # All of it, tags included: the version comes from the newest tag
+          # (scripts/version.sh).
+          fetch-depth: 0
+      - name: A tag deploys only from the tip of main
+        id: tip
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
+            echo "::notice::$GITHUB_REF_NAME is not on the newest commit of main, so it is not deployed."
+            echo "deploy=no" >> "$GITHUB_OUTPUT"
+          else
+            echo "deploy=yes" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-go@v5
+        if: steps.tip.outputs.deploy == 'yes'
+        with:
+          go-version-file: go.mod
+      - name: Set up the deploy key
+        if: steps.tip.outputs.deploy == 'yes'
+        # BBS_DEPLOY_KEY is an SSH key that exe.dev lets into this one VM
+        # and nothing else. deploy/known_hosts pins who answers, so the key
+        # is only ever offered to exe.dev.
+        env:
+          BBS_DEPLOY_KEY: ${{ secrets.BBS_DEPLOY_KEY }}
+        run: |
+          install -m 600 /dev/null "$RUNNER_TEMP/deploy_key"
+          printf '%s\n' "$BBS_DEPLOY_KEY" > "$RUNNER_TEMP/deploy_key"
+      - name: Deploy
+        if: steps.tip.outputs.deploy == 'yes'
+        run: |
+          export BBS_SSH="ssh -i $RUNNER_TEMP/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$GITHUB_WORKSPACE/deploy/known_hosts -o ConnectTimeout=20 $BBS_HOST"
+          deploy/deploy.sh
+      - name: Remove the deploy key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/deploy_key"

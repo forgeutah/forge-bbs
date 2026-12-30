@@ -243,9 +243,9 @@ func TestDeepRepliesFoldIntoASubThread(t *testing.T) {
 	// r on the reply at the top answers it, not the original post.
 	press(tom, "k", "r")
 	mustContain(t, tom, "reply to @tomk ›")
-	press(tom, "esc", "R")
+	press(tom, "esc", "esc", "R")
 	mustContain(t, tom, "reply to original post (OP) ›")
-	press(tom, "esc")
+	press(tom, "esc", "esc")
 
 	// A reply that lands in the sub-thread shows up live, and stays there.
 	chain(t, w, th, ids[6], mia, mia)

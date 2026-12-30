@@ -83,7 +83,7 @@ then, on the Mac with the real dependencies (2026-12-17):
 Decided: forge-bbs runs on Fly.io. Members SSH straight to it (Fly passes
 port 22 through as raw TCP) and it asks forge-proxy, over HTTPS at
 `https://auth.forgeut.dev`, who each key belongs to. `Dockerfile`, `fly.toml`
-and [deploy/FLY.md](deploy/FLY.md) are written. Nothing is deployed.
+and deploy/FLY.md are written. Nothing is deployed.
 
 What has been checked: the image builds for linux/amd64 and the container
 was run locally in dev mode (it starts, takes an SSH session, writes to its
@@ -147,7 +147,8 @@ the VM.
   message or member was left behind.
 - Identity lookups go to `https://auth.forgeut.dev`, because the tailnet
   ACL does not let the VM reach the proxy's HTTP port.
-- This repository no longer deploys on merge. Use `deploy/deploy.sh`.
+- Since 2026-12-20 a merge to `main` deploys to the VM, once its tests
+  pass: see [Deploy](#deploy). `deploy/deploy.sh` still works by hand.
 
 Still to do:
 
@@ -155,11 +156,11 @@ Still to do:
   `bbs.forgeut.dev=http://forge-bbs:8080` and a certificate for
   `bbs.forgeut.dev` on the proxy's Fly app. Until then
   `https://bbs.forgeut.dev` does not answer.
-- **The old Fly app `forge-bbs`** is still running at its own address,
-  with the old database on its volume. Stop it, so that nobody with a stale
-  DNS answer posts into a database nobody reads, and delete it once the VM
-  has proved itself. Then `Dockerfile`, `fly.toml`, deploy/FLY.md and
-  `deploy/migrate-from-fly.sh` can go.
+- ~~**The old Fly app `forge-bbs`.**~~ Destroyed 2026-12-20, with its
+  volume. Its database was copied off first and had nothing written after
+  the move: the newest post, chat message and member were all from before
+  00:57 UTC on the 19th. `Dockerfile`, `fly.toml`, deploy/FLY.md and
+  `deploy/migrate-from-fly.sh` went with it; they are in the history.
 - **Tailscale ACL:** only forge-proxy's tag should reach ports 23234 and
   8080 on `forge-bbs`.
 - **Tell members about the host key.** They now see forge-proxy's, so an
@@ -247,11 +248,16 @@ Palette, as in `internal/tui/styles.go`: backgrounds `#0B0E13`, `#11151C`,
 
 - **Posts.** (Called threads until December 2026, and still `threads` in the
   code and database. On screen a post is the top-level item and the replies
-  under it are its thread.) Your boards down the left, a board's posts in the middle, a
-  preview on the right. A new member starts in `general` only; `b` lists
+  under it are its thread.) Your boards down the left, and a board's posts beside them as
+  a column of cards: each post whole, with its title, who wrote it, what it
+  says (the first twelve lines of a long one) and what its links lead to.
+  `enter` opens one, which is where its replies are. A new member starts in `general` only; `b` lists
   every board with a checkbox to join or leave it. Start a post (discussion, question or show), reply (`r` answers the selected reply, `R` the original post),
-  mark a reply helpful, accept an answer on your own post. Unread posts
+  mark a reply helpful. Unread posts
   are marked, per person.
+- **Long posts scroll.** When a post or a card is taller than the screen,
+  `j` goes further through it before it goes to the next one, and `k`
+  comes back the same way.
 - **Deep replies fold.** Four levels of replies are shown under a post.
   Anything deeper is a "N more replies" line under the fourth; `enter` on
   that reply steps into it as a sub-thread, where the count starts again,
@@ -265,6 +271,20 @@ Palette, as in `internal/tui/styles.go`: backgrounds `#0B0E13`, `#11151C`,
   mentions, from the last 30 days: one row a post, grouped by board.
   Nothing is stored for them; they are read from the posts, and "new" is
   the same read mark threads already keep.
+- **Links show what they lead to.** A link to a picture shows the picture
+  under the post, and a link to a page shows a card with the page's title,
+  a line or two of what it says, and its picture. In posts and replies,
+  not in chat. See [Link previews](#link-previews).
+- **esc stops typing before it discards.** In a new post or a reply, the
+  first `esc` only takes the keyboard out of the text, as in vim, so `:w`
+  can be typed to post it; `i` or `enter` goes back to writing. A second
+  `esc` closes it, and the first says so if that would lose a draft.
+- **Links open from the terminal.** Every address in a post, and the title
+  of every preview card, is a hyperlink: a terminal that follows those
+  opens one on cmd-click or ctrl-click, however the address wrapped. `y`
+  copies the selected post's link to your clipboard, and asks which when
+  there are several. (The BBS cannot open a browser on your machine; both
+  of these are your terminal's doing, through OSC 8 and OSC 52.)
 - **@ completes handles.** Type `@` in a post, a reply or chat and the
   first three matching members appear above the text, narrowing as you
   type. `tab` or `enter` picks one, the arrows choose, `esc` closes the
@@ -304,7 +324,12 @@ is a second member.
 Add `-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null` if you wipe
 `data/` often; the host key is generated on first start and lives there.
 
-Press `?` inside the app for the keys.
+Press `?` inside the app for the keys. `:` opens a command line along the
+bottom, as in vim (`:w`, `:q`, `:b go`, `:chat lobby`, `:12`), and `ctrl+k`
+opens the same commands as a list to search. In a text box `:` is a letter,
+so there `ctrl+k` is the way in, and `:` typed into the empty search turns
+it into the command line. `cmd+k` is the browser's only: a terminal keeps
+`cmd` keys for itself.
 
 ## How sign-in works
 
@@ -411,35 +436,152 @@ does in a browser shows up in another member's terminal at once.
   forwards to the BBS across the Forge tailnet, as it does for the other
   apps behind it.
 - **What is there:** your feed, notifications, every board, posts with
-  nested replies, helpful marks and accepted answers, chat with "make a
+  nested replies, helpful marks, chat with "make a
   post from these messages", people and profiles, `@` completion, and live
   updates. Each post has an address (`/t/12`), which the terminal cannot
   give you.
+- **Lists show posts whole.** As in the terminal, your feed and a board
+  show each post's text and what its links lead to under its title. A long
+  post fades out after about twelve lines; its title opens it.
 - **The terminal's keys work.** `j`/`k` move a cursor, `enter` opens,
-  `1 2 3` switch tabs, `r`, `R`, `+`, `a`, `n`, `b`, `m`, `M`, `h`/`l`,
+  `1 2 3` switch tabs, `r`, `R`, `+`, `n`, `b`, `m`, `M`, `h`/`l`,
   `v` then `t`, `/`, `e` and `?` do what they do over SSH, and the bottom
   line lists the keys for the screen you are on. Two are missing because
   browsers keep them: `ctrl+n`/`ctrl+p` for the next room (use `esc`, then
   `j`/`k`) and `ctrl+t` for a new post's kind. `esc` leaves a text box
   without discarding what is in it.
+- **A command line, two ways.** `:` opens one along the bottom, as in vim:
+  `:w` saves what you are writing, `:q` goes back (and refuses if that
+  would lose something typed, until you say `:q!`), `:b go` opens a board,
+  `:bn`/`:bp` step through boards or chat rooms, `:chat lobby`,
+  `:people rust`, `:12` and `:$` move the cursor. It lists what fits as
+  you type and `tab` completes. `ctrl+k` (`cmd+k` on a Mac) opens the same
+  commands as a list to search by what they are called. Both offer only
+  what the screen you are on can do. The terminal has both too, with
+  `ctrl+k` on every platform. `ctrl+enter` or `cmd+enter` saves
+  from inside a text box.
 - **What is not:** the login animation, and folding deep replies.
 
 [deploy/WEB.md](deploy/WEB.md) is how to turn it on.
 
+## Link previews
+
+The first three links in a post or reply are looked at, and what is there
+is drawn under it. Links inside a ``` block are left alone.
+
+- **A link to a picture** (PNG, JPEG, GIF or WebP) shows the picture. A GIF
+  shows its first frame.
+- **A link to a page** shows a card: the site, the page's title, up to two
+  lines of its description, and its picture if it names one. These come
+  from the page's Open Graph and Twitter card tags, and its `<title>`.
+- **Anything else** (a PDF, a video, a page with no title, a link that does
+  not answer) stays a plain link.
+
+The server does the fetching, once per address, the first time a post with
+that link is opened. Nobody waits for it: the post is drawn at once and the
+preview appears when it is ready, in every open browser and terminal. A
+member's browser or terminal only ever talks to the BBS, so the site that
+was linked does not learn who read the post.
+
+**In the terminal** the pictures are real pictures where the terminal can
+draw them. Bubble Tea asks the terminal what it supports the first time a
+post with a picture is on screen, and uses the best of:
+
+| Terminal | How the picture is drawn |
+|---|---|
+| kitty, Ghostty | The Kitty graphics protocol |
+| iTerm2, WezTerm | iTerm2's inline images |
+| Others that report Sixel (foot, Windows Terminal, …) | Sixel |
+| Everything else | Colored half blocks: two pixels a cell |
+
+With half blocks a linked picture is still drawn, since it is big enough
+to make out, but a card is its words only. A picture is sent to a terminal
+once, the first time it is on screen, as a PNG the size it is drawn at.
+
+**What is kept.** `link_previews` in the database has one row per address:
+what kind of thing it is and the page's words. Pictures are files in
+`media/` in the data directory, each named by the SHA-256 of its bytes and
+served to members at `/media/<name>`. A stored picture is always a JPEG or
+PNG encoded here, at most 1200 pixels on its long side, never the bytes
+the other site sent. A link with nothing to show is remembered too, and
+tried again a day later if its post is opened, or sooner after a restart:
+starting forgets every link that had nothing to show. A preview is not refreshed
+once it exists. If `media/` is lost the posts still open, and each picture
+is fetched again when its post is.
+
+**What the fetcher will not do.** Members choose the addresses, so it must
+not be a way to reach things only the server can reach. It connects only
+to public addresses: loopback, private networks, link-local addresses
+(cloud metadata), and the tailnet's range are refused, checked on the
+address actually connected to, so a name that resolves to one of them, or
+a redirect to one, is refused as well. It speaks only http and https,
+follows five redirects, gives one address 15 seconds, reads the first 3 MB of a page, and takes pictures up to 10 MB and 25 megapixels. A page's
+words are stripped of control characters before they are stored, so a
+title cannot send escape codes to a terminal.
+
+`FORGE_BBS_PREVIEWS=off` turns all of it off: nothing is fetched and links
+are links. `internal/preview` is the fetching and the pictures,
+`internal/tui/previews.go` the terminal side, and the `previews` list on
+each post in the API is what the mobile apps would draw (they do not yet).
+
+Not done: previews in chat, uploading a picture, video and animation, and
+a way for a member to turn pictures off for themselves.
+
+## Versions and releases
+
+The BBS has one version, and it is a git tag. To move every part up:
+
+```sh
+git tag v0.3.0 && git push origin v0.3.0      # on the newest commit of main
+```
+
+| Part | What the tag does |
+|---|---|
+| The server (the web front end and SSH are one binary) | Deployed again, built as `0.3.0`. It says so when it starts, and `forge-bbs version` prints it. A tag that is not on the newest commit of main is not deployed. |
+| The desktop app | A GitHub release `v0.3.0` with the macOS disk image, and the Windows and Linux installers. These are the only downloads. |
+| The mobile apps | Nothing is built or published. The next build of either app is `0.3.0`: Android asks at build time, iOS when `xcodegen` is run. |
+
+Nothing has a version number written in it. Each part asks
+[scripts/version.sh](scripts/version.sh), which reads the newest `v*` tag.
+Between tags a merge to main still deploys, as `0.3.0+4.g1a2b3c4`: four
+commits past 0.3.0.
+
+## The desktop app
+
+[desktop/](desktop/) is the web front end in a window of its own for macOS,
+Windows and Linux, with desktop notifications for replies and @mentions and
+a tray icon that keeps it running. It is a Tauri shell around
+`https://bbs.forgeut.dev`, so it has no copy of the BBS to keep in step.
+[desktop/README.md](desktop/README.md) covers running, building and
+releasing it. The builds are not signed yet.
+
 ## Deploy
 
-See [deploy/FLY.md](deploy/FLY.md) for Fly.io, which is where it runs
-today, and [deploy/WEB.md](deploy/WEB.md) to turn the web front end on.
-The move planned in the handoff section above uses RUNBOOK.md instead. [deploy/RUNBOOK.md](deploy/RUNBOOK.md) covers a plain VM instead.
-Either way it needs a forge-proxy release with the SSH service API
-(`SSH_SERVICE_TOKENS`).
+It runs on an exe.dev VM, `forge-bbs.exe.xyz`, behind forge-proxy.
+
+**A merge to `main` deploys it.** `.github/workflows/deploy.yml` runs the
+tests and then `deploy/deploy.sh`, which builds the binary, installs it on
+the VM and restarts the service. The restart ends every SSH session with
+exit status 75 and forge-proxy's bastion brings members back. A deploy that
+fails to start shows the service's last log lines in the workflow run.
+
+The workflow reaches the VM with the `BBS_DEPLOY_KEY` secret, an SSH key
+registered at exe.dev for that one VM (`ssh exe.dev ssh-key list` shows it,
+labelled `github-actions-deploy`). To rotate it: make a new key, add it with
+`ssh exe.dev ssh-key add --vm=forge-bbs`, set the secret, remove the old
+one. `deploy/known_hosts` is the host key the workflow expects from
+exe.dev; if exe.dev changes it, the deploy stops until that file is
+updated.
+
+[deploy/RUNBOOK.md](deploy/RUNBOOK.md) is how the VM was set up and how to
+deploy by hand, and [deploy/WEB.md](deploy/WEB.md) is the web front end.
 
 ## Configuration
 
 | Variable | Default | |
 | --- | --- | --- |
 | `FORGE_BBS_ADDR` | `127.0.0.1:23234` | Listen address. |
-| `FORGE_BBS_DATA_DIR` | `data` | Holds `bbs.db` and the SSH host key. Keep it on a persistent disk. |
+| `FORGE_BBS_DATA_DIR` | `data` | Holds `bbs.db`, the SSH host key, and `media/`, the pictures kept for link previews. Keep it on a persistent disk. |
 | `FORGE_BBS_SSH_CA` | | forge-proxy's SSH CA public key (`ssh-ed25519 AAAA…`), logged by the proxy at start as `ssh_ca_public_key`. Setting it puts forge-bbs behind the proxy's SSH bastion. Two keys separated by a comma are both trusted, for rotating the CA. |
 | `FORGE_BBS_PROXY_URL` | | How to reach forge-proxy, for example `http://forge-proxy:8080` over the tailnet. Required unless dev mode is on. |
 | `FORGE_BBS_PROXY_HOST` | | Sent as the Host header. Set it to forge-proxy's `AUTH_HOST` when the URL is a tailnet address. |
@@ -450,6 +592,8 @@ Either way it needs a forge-proxy release with the SSH service API
 | `FORGE_BBS_PROXY_PROTOCOL` | | `1` reads the client's address from a PROXY protocol header. Only behind a forwarder that sends one, and only if nothing else can reach the port: anyone who can connect directly could claim any address. |
 | `FORGE_BBS_COLORS` | | Full 24-bit color is sent to every client. Set to `auto` to let the server guess per client instead; over SSH that guess is usually 256 colors, which muddies the palette. |
 | `FORGE_BBS_INTRO` | | The login animation plays when a member connects, if their terminal is at least 79 by 17. Set to `off` to turn it off for everyone. Each member can turn it off for themselves in their profile. |
+| `FORGE_BBS_PREVIEWS` | | Links in posts are fetched and shown with a preview: see [Link previews](#link-previews). Set to `off` to fetch nothing and leave links as links. The pictures are kept in `media/` in the data directory. |
+| `FORGE_BBS_IMAGES` | | How terminals are sent pictures. Unset, each terminal is asked what it can draw. `kitty`, `iterm2`, `sixel` or `blocks` sends that to every terminal without asking: for trying a terminal the check gets wrong, not for production, since a terminal that does not speak the protocol shows nothing or garbage. |
 | `FORGE_BBS_DEV` | | `1` turns authentication off and uses the SSH username as the identity. Refuses to start if the proxy settings are also set. Also serves the web front end on `127.0.0.1:23280`. |
 
 The web front end has its own settings, all unset by default, which leaves
@@ -467,10 +611,25 @@ internal/store      SQLite schema and queries
 internal/guard      failed-attempt counting and address bans
 internal/hub        live events and who is online
 internal/forum      what both front ends share: thread order, notification grouping, wordings
+internal/preview    link previews: fetching what a link leads to, and keeping its picture
 internal/tui        the Bubble Tea program: sign-in link, threads, chat, people
-internal/web        the browser front end: proxy sign-in, pages, live events
-deploy              Fly.io guide, web front end guide; systemd unit, env example, script and runbook for a VM
+internal/web        the browser front end: proxy sign-in, pages, live events; and the JSON API the mobile apps use
+deploy              runbook and web front end guide; systemd unit, env example, the deploy script
+mobile              the iOS and Android apps: a Rust core, a Swift and a Kotlin wrapper, the screens
 ```
+
+## The mobile apps
+
+[mobile/](mobile/README.md) holds an iOS app and an Android app over one
+client written in Rust. They talk to a JSON API at `/api/v1`, served by the
+web front end behind the same sign-in: `internal/web/api.go` is the
+addresses and `internal/web/api_wire.go` the shapes. The API says what the
+pages say, already worked out by `internal/forum`, so nothing about
+ordering or wording is decided on a phone.
+
+Written 2026-12-20 and not yet run on a phone or deployed.
+[mobile/README.md](mobile/README.md) says exactly what has and has not been
+checked, and what is undecided about signing in.
 
 Boards are seeded on first start from the list at the top of
 `internal/store/store.go`.

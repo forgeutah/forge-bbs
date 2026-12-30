@@ -7,7 +7,6 @@ import (
 	"html"
 	"html/template"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
 
@@ -41,8 +40,13 @@ func loadPages() (pages, error) {
 			return s
 		},
 		"sub": func(a, b int) int { return a - b },
-		// said is a chat message: plain text, with its @handles linked.
-		"said": func(body string) template.HTML { return template.HTML(mentions(body)) },
+		// said is a chat message: plain text, with its links and @handles
+		// picked out as they are in a post.
+		"said": func(body string) template.HTML {
+			var out strings.Builder
+			writeSpans(&out, forum.Inline(body))
+			return template.HTML(out.String())
+		},
 	}
 	out := pages{}
 	for _, name := range pageFiles {
@@ -165,89 +169,39 @@ func (s *Server) notFound(w http.ResponseWriter, r *http.Request) {
 
 // ------------------------------------------------------------------ bodies
 
-var (
-	// A link runs to the next space or bracket; trailing punctuation is
-	// given back to the sentence below.
-	linkRe = regexp.MustCompile(`https?://[^\s<>"'` + "`" + `]+`)
-	// An @handle: the @ must not sit inside a word, so an email address is
-	// not a mention.
-	mentionRe = regexp.MustCompile(`(^|[^A-Za-z0-9._@-])@([A-Za-z0-9][A-Za-z0-9._-]{0,19})`)
-)
-
 // renderBody turns a post into HTML the way the terminal draws it: plain
 // text as written, ``` fences as code blocks. On top of that, links are
-// clickable and @handles lead to the person. Everything is escaped; the
-// only tags that come out are the ones written here.
+// clickable and @handles lead to the person. forum.Body does the reading;
+// everything is escaped here, and the only tags that come out are the ones
+// written here.
 func renderBody(body string) template.HTML {
 	var out strings.Builder
-	var text, code []string
-	flushText := func() {
-		if len(text) == 0 {
-			return
-		}
-		out.WriteString(`<div class="prose">`)
-		out.WriteString(inline(strings.Join(text, "\n")))
-		out.WriteString("</div>")
-		text = nil
-	}
-	inCode := false
-	for _, raw := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
-		if strings.HasPrefix(strings.TrimSpace(raw), "```") {
-			if inCode {
-				out.WriteString("<pre><code>" + html.EscapeString(strings.Join(code, "\n")) + "</code></pre>")
-				code = nil
-			} else {
-				flushText()
-			}
-			inCode = !inCode
+	for _, b := range forum.Body(body) {
+		if b.Code {
+			out.WriteString("<pre><code>" + html.EscapeString(b.Text) + "</code></pre>")
 			continue
 		}
-		if inCode {
-			code = append(code, strings.ReplaceAll(raw, "\t", "    "))
-		} else {
-			text = append(text, raw)
-		}
+		out.WriteString(`<div class="prose">`)
+		writeSpans(&out, b.Spans)
+		out.WriteString("</div>")
 	}
-	if inCode {
-		// A fence left open runs to the end, as it does in the terminal.
-		out.WriteString("<pre><code>" + html.EscapeString(strings.Join(code, "\n")) + "</code></pre>")
-	}
-	flushText()
 	return template.HTML(out.String())
 }
 
-// inline escapes a run of text, making links and mentions clickable.
-func inline(s string) string {
-	var out strings.Builder
-	for {
-		loc := linkRe.FindStringIndex(s)
-		if loc == nil {
-			out.WriteString(mentions(s))
-			return out.String()
+// writeSpans writes a run of text as HTML: escaped, with links clickable
+// and each @handle leading to the person. A handle named in the text is
+// marked ref, so it is drawn lighter than the text around it and not in the
+// color of the author's name at the head of a post or chat line.
+func writeSpans(out *strings.Builder, spans []forum.Span) {
+	for _, sp := range spans {
+		esc := html.EscapeString(sp.Text)
+		switch sp.Kind {
+		case forum.SpanLink:
+			out.WriteString(`<a href="` + html.EscapeString(sp.Target) + `" rel="noopener noreferrer nofollow">` + esc + `</a>`)
+		case forum.SpanMention:
+			out.WriteString(`<a class="at ref" href="/u/` + html.EscapeString(sp.Target) + `">` + esc + `</a>`)
+		default:
+			out.WriteString(esc)
 		}
-		link := strings.TrimRight(s[loc[0]:loc[1]], ".,;:!?)]}")
-		out.WriteString(mentions(s[:loc[0]]))
-		esc := html.EscapeString(link)
-		out.WriteString(`<a href="` + esc + `" rel="noopener noreferrer nofollow">` + esc + `</a>`)
-		s = s[loc[0]+len(link):]
 	}
-}
-
-// mentions escapes text that holds no links, linking each @handle. The
-// link is marked ref so it is drawn lighter than the text, and not in the
-// colour of the author's name at the head of a post or chat line.
-func mentions(s string) string {
-	var out strings.Builder
-	last := 0
-	for _, m := range mentionRe.FindAllStringSubmatchIndex(s, -1) {
-		// m[2]:m[3] is what came before the @, m[4]:m[5] the handle.
-		handle := strings.TrimRight(s[m[4]:m[5]], "._-")
-		end := m[4] + len(handle)
-		out.WriteString(html.EscapeString(s[last:m[3]]))
-		esc := html.EscapeString(handle)
-		out.WriteString(`<a class="at ref" href="/u/` + strings.ToLower(esc) + `">@` + esc + `</a>`)
-		last = end
-	}
-	out.WriteString(html.EscapeString(s[last:]))
-	return out.String()
 }

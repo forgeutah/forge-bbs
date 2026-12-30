@@ -33,6 +33,14 @@ func press(a *App, keys ...string) {
 			msg = tea.KeyPressMsg{Code: 's', Mod: tea.ModCtrl}
 		case "ctrl+t":
 			msg = tea.KeyPressMsg{Code: 't', Mod: tea.ModCtrl}
+		case "ctrl+k":
+			msg = tea.KeyPressMsg{Code: 'k', Mod: tea.ModCtrl}
+		case "backspace":
+			msg = tea.KeyPressMsg{Code: tea.KeyBackspace}
+		case "down":
+			msg = tea.KeyPressMsg{Code: tea.KeyDown}
+		case "up":
+			msg = tea.KeyPressMsg{Code: tea.KeyUp}
 		default:
 			if utf8.RuneCountInString(k) == 1 {
 				r, _ := utf8.DecodeRuneInString(k)
@@ -366,7 +374,7 @@ func TestThreadLifecycle(t *testing.T) {
 	if tom.compose != nil {
 		t.Fatalf("composer still open: %s", tom.flash)
 	}
-	mustContain(t, tom, "Why is my RAG recall so bad?", "needs an answer", "0 replies")
+	mustContain(t, tom, "Why is my RAG recall so bad?", "@tomk · question · 0 replies")
 	dump(t, "02-threads", tom)
 
 	// mia sees it as unread once the hub delivers the event.
@@ -376,18 +384,16 @@ func TestThreadLifecycle(t *testing.T) {
 	press(mia, "enter", "enter", "r", "Almost always chunking.\n```\nchunks = split(text)\n```", "ctrl+s")
 	mustContain(t, mia, "Almost always chunking.", "chunks = split(text)", "reply posted")
 
-	// tom opens it, marks the reply helpful and accepts it.
+	// tom opens it and marks the reply helpful. There is no accepting an
+	// answer: a does nothing, and nothing on screen offers it.
 	tom.Update(hub.Event{Kind: hub.Thread, BoardID: tom.threads.board().ID})
 	press(tom, "enter", "j", "+", "a")
-	mustContain(t, tom, "✓ answer", "1 person found this helpful", "✓ answered")
+	mustContain(t, tom, "1 person found this helpful", "? question")
+	if s := screen(tom); strings.Contains(s, "answer") || strings.Contains(s, "✓") {
+		t.Fatalf("the post still speaks of answers:\n%s", s)
+	}
 	dump(t, "03-thread", tom)
 
-	// mia cannot accept answers on tom's thread.
-	mia.Update(hub.Event{Kind: hub.Thread, BoardID: tom.threads.board().ID, ThreadID: tom.threads.open.ID})
-	press(mia, "j", "a")
-	if !mia.isErr || !strings.Contains(mia.flash, "only the person who wrote") {
-		t.Fatalf("expected a refusal, got %q", mia.flash)
-	}
 }
 
 func TestChatIsLiveAndTurnsIntoThreads(t *testing.T) {
@@ -510,7 +516,7 @@ func TestReplyBoxSitsUnderTheThread(t *testing.T) {
 	}
 	mustContain(t, a, "Second post.", "reply posted")
 	// Discarding also gives the rows back.
-	press(a, "r", "esc")
+	press(a, "r", "esc", "esc")
 	if a.threads.reserve != 0 {
 		t.Fatal("reserve not reset after discard")
 	}
@@ -672,56 +678,269 @@ func TestRepliesNestAsDeepAsTheConversationGoes(t *testing.T) {
 	}
 }
 
-// On the thread list, the pane on the right shows the selected thread from
-// the top: every post, nested as it is when open, as far as there is room.
-func TestPreviewShowsTheWholeThread(t *testing.T) {
+// The list of posts is a column of cards: each post whole, with no pane
+// beside it. The replies are what opening it is for.
+func TestTheListShowsEachPostWhole(t *testing.T) {
 	w := newWorld(t)
 	a := w.join(t, 1, "tomk")
-	press(a, "esc", "n", "Preview me", "tab", "the opening post", "ctrl+s", "enter")
-	press(a, "r", "first reply", "ctrl+s", "r", "nested under first", "ctrl+s", "R", "second reply", "ctrl+s", "h")
+	press(a, "esc", "n", "Older post", "tab", "said first", "ctrl+s")
+	press(a, "n", "Read me", "tab", "the opening post", "enter", "its second line", "ctrl+s", "enter")
+	press(a, "r", "a reply nobody sees from the list", "ctrl+s", "h")
 	if a.threads.open != nil {
 		t.Fatal("still inside the thread")
 	}
-	mustContain(t, a, "Preview me", "3 replies", "the opening post", "first reply", "nested under first", "second reply", "enter to open")
+	mustContain(t, a, "Read me", "@tomk · 1 reply", "the opening post", "its second line", "Older post", "said first")
 	s := screen(a)
-	if strings.Contains(s, "LATEST") || strings.Contains(s, "more post") {
-		t.Fatalf("a thread that fits should show whole, with no summary:\n%s", s)
+	if strings.Contains(s, "a reply nobody sees") || strings.Contains(s, "enter to open") {
+		t.Fatalf("the list should show posts, not their replies or a preview pane:\n%s", s)
 	}
-	// Reading order, with the nested reply pushed right of the one it answers.
-	col := map[string]int{}
-	row := map[string]int{}
-	for y, l := range strings.Split(s, "\n") {
-		_, pane, ok := strings.Cut(l[strings.LastIndex(l, "│")+1:], "")
-		if !ok {
-			continue
-		}
-		for _, body := range []string{"the opening post", "first reply", "nested under first", "second reply"} {
-			if i := strings.Index(pane, body); i >= 0 {
-				col[body], row[body] = i, y
+	// Newest first, each under its own title, the selected one marked all
+	// the way down.
+	rows := strings.Split(s, "\n")
+	at := func(want string) int {
+		for y, l := range rows {
+			if strings.Contains(l, want) {
+				return y
 			}
 		}
+		t.Fatalf("no row says %q", want)
+		return 0
 	}
-	if !(row["the opening post"] < row["first reply"] && row["first reply"] < row["nested under first"] && row["nested under first"] < row["second reply"]) {
-		t.Fatalf("posts are out of order: %v", row)
+	if !(at("Read me") < at("the opening post") && at("its second line") < at("Older post") && at("Older post") < at("said first")) {
+		t.Fatalf("cards are out of order:\n%s", s)
 	}
-	if !(col["nested under first"] > col["first reply"] && col["first reply"] == col["second reply"] && col["first reply"] > col["the opening post"]) {
-		t.Fatalf("nesting is not shown: %v", col)
+	for y := at("Read me"); y <= at("its second line"); y++ {
+		if !strings.Contains(rows[y], "│▌") {
+			t.Fatalf("row %d of the selected card has no mark: %q", y, rows[y])
+		}
 	}
-	dump(t, "12-preview", a)
+	if strings.Contains(rows[at("said first")], "▌") {
+		t.Fatal("the other card is marked too")
+	}
+	// The list has the whole width right of the boards.
+	if n := strings.Count(rows[at("the opening post")], "│"); n != 1 {
+		t.Fatalf("%d column rules on a list row, want only the one after the boards", n)
+	}
+	dump(t, "12-cards", a)
 
-	// More than fits: the rest is counted, and every row is still full width.
-	press(a, "l")
-	for i := range 30 {
-		press(a, "R", fmt.Sprintf("reply number %d", i), "ctrl+s")
+	// j moves to the next card and enter opens it.
+	press(a, "j", "enter")
+	if a.threads.open == nil || a.threads.open.Title != "Older post" {
+		t.Fatalf("enter did not open the selected card: %+v", a.threads.open)
 	}
-	press(a, "h")
-	mustContain(t, a, "the opening post", "more replies · enter to open")
-	if strings.Contains(screen(a), "reply number 29") {
-		t.Fatal("the last reply is shown though the thread does not fit: the preview should read from the top")
+}
+
+// A long post is cut short on its card, and says by how much.
+func TestALongPostIsCutShortOnItsCard(t *testing.T) {
+	w := newWorld(t)
+	a := w.join(t, 1, "tomk")
+	keys := []string{"esc", "n", "Long one", "tab"}
+	for i := range 20 {
+		keys = append(keys, fmt.Sprintf("line %d", i), "enter")
+	}
+	press(a, append(keys, "the end", "ctrl+s")...)
+	mustContain(t, a, "line 0", "line 11", "… 9 more lines · enter to read on")
+	if s := screen(a); strings.Contains(s, "line 12") || strings.Contains(s, "the end") {
+		t.Fatalf("the card shows more than its share:\n%s", s)
+	}
+	press(a, "enter")
+	mustContain(t, a, "line 12", "the end")
+}
+
+// With more cards than fit, the list scrolls by lines to keep the selected
+// card whole on screen, and every frame stays the terminal's size.
+func TestTheListScrollsToTheSelectedCard(t *testing.T) {
+	w := newWorld(t)
+	a := w.join(t, 1, "tomk")
+	press(a, "esc")
+	for i := range 12 {
+		press(a, "n", fmt.Sprintf("Post %d", i), "tab", fmt.Sprintf("body %d", i), "enter", "more", "ctrl+s")
+	}
+	// The newest is on top and selected.
+	mustContain(t, a, "Post 11", "body 11")
+	if strings.Contains(screen(a), "Post 0") {
+		t.Fatal("twelve cards should not fit")
+	}
+	for range 11 {
+		press(a, "j")
+		cur := a.threads.current()
+		mustContain(t, a, cur.Title, "body "+strings.TrimPrefix(cur.Title, "Post "))
+	}
+	mustContain(t, a, "Post 0", "body 0")
+	if strings.Contains(screen(a), "Post 11") {
+		t.Fatal("the list did not scroll")
 	}
 	for i, l := range strings.Split(screen(a), "\n") {
 		if got := ansi.StringWidth(l); got != a.w {
 			t.Fatalf("line %d is %d wide, want %d", i, got, a.w)
 		}
 	}
+	if n := len(strings.Split(screen(a), "\n")); n != a.h {
+		t.Fatalf("%d rows, want %d", n, a.h)
+	}
+	press(a, "k", "k", "k", "k", "k", "k", "k", "k", "k", "k", "k")
+	mustContain(t, a, "Post 11", "body 11")
+}
+
+// A post taller than the screen can be read to its end: j goes further
+// through it before it goes to the next one, and k comes back the same way.
+func TestATallPostScrollsBeforeTheCursorMoves(t *testing.T) {
+	w := newWorld(t)
+	a := w.join(t, 1, "tomk")
+	keys := []string{"esc", "n", "Tall", "tab"}
+	for i := range 60 {
+		keys = append(keys, fmt.Sprintf("row %d", i), "enter")
+	}
+	press(a, append(keys, "last row", "ctrl+s", "enter")...)
+	press(a, "R", "the reply", "ctrl+s", "g")
+	mustContain(t, a, "row 0")
+	if strings.Contains(screen(a), "last row") {
+		t.Fatal("sixty rows should not fit")
+	}
+	steps := 0
+	for a.threads.pi == 0 && steps < 20 {
+		press(a, "j")
+		steps++
+		if a.threads.pi == 0 && strings.Contains(screen(a), "last row") {
+			break
+		}
+	}
+	if a.threads.pi != 0 || !strings.Contains(screen(a), "last row") {
+		t.Fatalf("j left the post after %d presses without showing its end", steps)
+	}
+	press(a, "j")
+	if a.threads.pi != 1 {
+		t.Fatal("j at the end of the post should go to the reply")
+	}
+	mustContain(t, a, "the reply")
+	// Back up: the post is entered from its end.
+	press(a, "k")
+	if a.threads.pi != 0 || !strings.Contains(screen(a), "last row") || strings.Contains(screen(a), "row 0\n") {
+		t.Fatal("k should land on the end of the tall post")
+	}
+	for range 20 {
+		press(a, "k")
+	}
+	mustContain(t, a, "row 0", "row 1")
+}
+
+// esc in a draft stops the typing, as in vim, so ":w" can be typed. Only a
+// second esc leaves, and the first says what that would lose.
+func TestEscPausesADraftBeforeItDiscardsIt(t *testing.T) {
+	w := newWorld(t)
+	a := w.join(t, 1, "tomk")
+	press(a, "esc", "n", "Keep me", "tab", "typed with care", "esc")
+	if a.compose == nil {
+		t.Fatal("the first esc closed the draft")
+	}
+	mustContain(t, a, "Keep me", "typed with care", "not posted yet · :w posts it · esc again discards your draft · i keeps writing")
+	// Keys that are not commands change nothing while paused, and the
+	// bottom line goes on saying what the keys are.
+	press(a, "x", "j", "q")
+	if a.compose == nil || a.compose.body.Value() != "typed with care" || a.compose.title.Value() != "Keep me" {
+		t.Fatal("a stray key changed the draft")
+	}
+	mustContain(t, a, ":w post", "i keep writing", "esc discard draft", ": commands")
+	// i goes back to writing, where it was.
+	press(a, "i", " and more", "esc")
+	if got := a.compose.body.Value(); got != "typed with care and more" {
+		t.Fatalf("body = %q", got)
+	}
+	// The command line opens with ":", and closing it leaves the draft
+	// paused, not typing.
+	press(a, ":")
+	if a.line == nil {
+		t.Fatal(": did not open the command line")
+	}
+	press(a, "esc")
+	if a.line != nil || a.compose == nil || !a.compose.paused {
+		t.Fatal("closing the command line should leave the draft as it was")
+	}
+	press(a, ":", "w", "enter")
+	if a.compose != nil {
+		t.Fatal(":w did not post the draft")
+	}
+	mustContain(t, a, "Keep me", "typed with care and more", "posted in general")
+
+	// The second esc discards, and says so.
+	press(a, "n", "Lose me", "esc", "esc")
+	if a.compose != nil {
+		t.Fatal("the second esc did not close the draft")
+	}
+	mustContain(t, a, "draft discarded")
+	if strings.Contains(screen(a), "Lose me") {
+		t.Fatal("the discarded draft was posted")
+	}
+
+	// Nothing typed: no warning about a draft, and nothing "discarded".
+	press(a, "n", "esc")
+	mustContain(t, a, "esc again closes this")
+	if strings.Contains(screen(a), "discard") {
+		t.Fatalf("an empty draft is nothing to lose:\n%s", screen(a))
+	}
+	press(a, "esc")
+	if a.compose != nil || strings.Contains(screen(a), "draft discarded") {
+		t.Fatal("closing an empty draft should be quiet")
+	}
+
+	// A reply works the same way.
+	press(a, "enter", "r", "half a reply", "esc")
+	if a.compose == nil {
+		t.Fatal("the first esc closed the reply")
+	}
+	mustContain(t, a, "half a reply", "esc again discards your draft")
+	press(a, ":", "w", "enter")
+	mustContain(t, a, "half a reply", "reply posted")
+}
+
+// An open post reads as a post does anywhere: who wrote it and when, then
+// its title, then what it says, and the replies after that.
+func TestAnOpenPostLeadsWithAuthorThenTitle(t *testing.T) {
+	w := newWorld(t)
+	a := w.join(t, 1, "tomk")
+	press(a, "esc", "n", "What the title says", "tab", "what the post says", "ctrl+s", "enter")
+	press(a, "R", "a reply", "ctrl+s", "g")
+	rows := strings.Split(screen(a), "\n")
+	at := func(want string) int {
+		for y, l := range rows {
+			if strings.Contains(l, want) {
+				return y
+			}
+		}
+		t.Fatalf("no row says %q:\n%s", want, screen(a))
+		return 0
+	}
+	author, title, body := at("@tomk · now"), at("What the title says"), at("what the post says")
+	if !(author+1 == title && title+2 == body && body < at("a reply")) {
+		t.Fatalf("author on row %d, title on %d, text on %d:\n%s", author, title, body, screen(a))
+	}
+	// The title is white and bold, on the selected post's rows, and the
+	// top line names the board alone while the title is in sight.
+	lines, _ := a.threads.layout(a, 80)
+	if !strings.Contains(lines[1], sStrong.Render("What the title says")) || !strings.Contains(lines[1], "▌") {
+		t.Fatalf("title line: %q", lines[1])
+	}
+	if strings.Contains(rows[2], "What the title says") || !strings.Contains(rows[2], "general") || !strings.Contains(rows[2], "1 reply") {
+		t.Fatalf("top line: %q", rows[2])
+	}
+	// The reply has no title of its own.
+	if n := strings.Count(strings.Join(rows[:len(rows)-1], "\n"), "What the title says"); n != 1 {
+		t.Fatalf("the title is on screen %d times, want once", n)
+	}
+
+	// Scrolled past, the title moves up to the top line, so it is never
+	// out of sight.
+	for i := range 40 {
+		press(a, "R", fmt.Sprintf("reply %d", i), "ctrl+s")
+	}
+	press(a, "G")
+	rows = strings.Split(screen(a), "\n")
+	if !strings.Contains(rows[2], "general › What the title says") {
+		t.Fatalf("scrolled down, the top line should carry the title: %q", rows[2])
+	}
+	press(a, "g")
+	if rows = strings.Split(screen(a), "\n"); strings.Contains(rows[2], "What the title says") {
+		t.Fatalf("back at the top, the title is in the post again: %q", rows[2])
+	}
+	dump(t, "13-open-post", a)
 }

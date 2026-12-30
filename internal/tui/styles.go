@@ -15,12 +15,16 @@ import (
 
 // Palette from the Forge Utah design system (colors_and_type.css).
 var (
-	cInk0  = lipgloss.Color("#07090C")
-	cInk1  = lipgloss.Color("#0B0E13")
-	cInk2  = lipgloss.Color("#11151C")
-	cLine  = lipgloss.Color("#2E3645")
-	cDim   = lipgloss.Color("#97A1B3")
-	cText  = lipgloss.Color("#C8CFDB")
+	cInk0 = lipgloss.Color("#07090C")
+	cInk1 = lipgloss.Color("#0B0E13")
+	cInk2 = lipgloss.Color("#11151C")
+	cLine = lipgloss.Color("#2E3645")
+	cDim  = lipgloss.Color("#97A1B3")
+	cText = lipgloss.Color("#C8CFDB")
+	// cSoft is halfway between text and dim. It is not in the design
+	// system: it is for a post's text on its card in a list, so the title
+	// above it is the brightest thing on the card.
+	cSoft  = lipgloss.Color("#AEB7C6")
 	cWhite = lipgloss.Color("#FFFFFF")
 	cFlame = lipgloss.Color("#C04058")
 	cEmber = lipgloss.Color("#F26B7A")
@@ -31,6 +35,7 @@ var (
 
 var (
 	sText   = lipgloss.NewStyle().Foreground(cText)
+	sSoft   = lipgloss.NewStyle().Foreground(cSoft)
 	sDim    = lipgloss.NewStyle().Foreground(cDim)
 	sStrong = lipgloss.NewStyle().Foreground(cWhite).Bold(true)
 	sFlame  = lipgloss.NewStyle().Foreground(cEmber)
@@ -138,7 +143,11 @@ func wrap(s string, w int) []string {
 }
 
 // renderBody wraps a post body, drawing ``` fenced blocks as code.
-func renderBody(body string, w int) []string {
+func renderBody(body string, w int) []string { return renderBodyIn(body, w, sText, sAt) }
+
+// renderBodyIn is renderBody with the text drawn in base and each @handle
+// in at.
+func renderBodyIn(body string, w int, base, at lipgloss.Style) []string {
 	var out []string
 	inCode := false
 	for _, raw := range strings.Split(strings.ReplaceAll(body, "\r\n", "\n"), "\n") {
@@ -151,9 +160,7 @@ func renderBody(body string, w int) []string {
 			out = append(out, sCode.Render(fit(" "+line, w)))
 			continue
 		}
-		for _, l := range wrap(raw, w) {
-			out = append(out, textLine(l))
-		}
+		out = append(out, linkLines(raw, wrap(raw, w), base, at)...)
 	}
 	return out
 }
@@ -165,7 +172,11 @@ var atRe = regexp.MustCompile(`(^|[^A-Za-z0-9._@-])(@[A-Za-z0-9][A-Za-z0-9._-]{0
 // textLine styles one line of a post or chat message: body text, with each
 // @handle a step lighter. Punctuation that ends the handle stays text, so
 // "thanks @dana." lights up @dana and not the full stop.
-func textLine(l string) string {
+func textLine(l string) string { return textLineIn(l, sText, sAt) }
+
+// textLineIn is textLine with the text drawn in base and each @handle in
+// handle.
+func textLineIn(l string, base, handle lipgloss.Style) string {
 	var out strings.Builder
 	at := 0
 	for _, m := range atRe.FindAllStringSubmatchIndex(l, -1) {
@@ -174,13 +185,13 @@ func textLine(l string) string {
 			end--
 		}
 		if start > at {
-			out.WriteString(sText.Render(l[at:start]))
+			out.WriteString(base.Render(l[at:start]))
 		}
-		out.WriteString(sAt.Render(l[start:end]))
+		out.WriteString(handle.Render(l[start:end]))
 		at = end
 	}
 	if at < len(l) || at == 0 {
-		out.WriteString(sText.Render(l[at:]))
+		out.WriteString(base.Render(l[at:]))
 	}
 	return out.String()
 }

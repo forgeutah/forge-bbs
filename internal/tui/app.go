@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/forgeutah/forge-bbs/internal/hub"
+	"github.com/forgeutah/forge-bbs/internal/preview"
 	"github.com/forgeutah/forge-bbs/internal/store"
 )
 
@@ -43,10 +44,26 @@ type App struct {
 	intro   *intro
 	profile *profileForm
 	compose *composer
+	// line, while set, is the command line (":" or ctrl+k). It has the
+	// keyboard, and is drawn over whatever screen it was opened from.
+	line *cmdLine
 
 	threads threadsView
 	chat    chatView
 	people  peopleView
+
+	// previews finds what the links in posts lead to. Nil when that is
+	// turned off.
+	previews *preview.Service
+	// cellW and cellH are the size of one cell in pixels, which gives a
+	// picture's shape in cells. Zero until the terminal has said.
+	cellW, cellH int
+	// blocks is true when the terminal can only draw pictures as colored
+	// half blocks.
+	blocks bool
+	// shots are the images of the frame being drawn, set by the screen
+	// that has any.
+	shots []tea.Image
 }
 
 // New builds the program model for one member's session.
@@ -91,6 +108,10 @@ func (a *App) say(format string, args ...any) {
 	a.flash, a.isErr = fmt.Sprintf(format, args...), false
 }
 
+// bodyTop is the screen row a screen's first line is on: under the top bar
+// and the row of air below it.
+const bodyTop = 2
+
 // bodyH is the height available for a screen: everything but the top bar,
 // the blank row under it, and the status bar.
 func (a *App) bodyH() int { return max(a.h-3, 3) }
@@ -104,9 +125,20 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			a.intro = nil
 		}
 		a.threads.keepVisible(a)
+		a.threads.keepListVisible(a)
 		return a, nil
 	case hub.Event:
 		a.onEvent(msg)
+		a.refreshLine()
+		return a, nil
+	case tea.ImageSupportMsg:
+		// Bubble Tea asks the terminal how it draws pictures the first
+		// time a screen has one. The answer changes how much room they
+		// take, so lay the post out again.
+		a.cellW, a.cellH = msg.CellWidth, msg.CellHeight
+		a.blocks = msg.Protocol == tea.ImageProtocolHalfBlocks
+		a.threads.keepVisible(a)
+		a.threads.keepListVisible(a)
 		return a, nil
 	case introTickMsg:
 		if a.intro == nil {
@@ -128,6 +160,15 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 		a.flash = ""
+		if a.line != nil {
+			return a, a.lineKey(msg)
+		}
+		if msg.String() == "ctrl+k" {
+			// From anywhere, a text box included. ":" is the other way in,
+			// further down, where no text box has the keyboard.
+			a.help = false
+			return a, a.openLine(false, "")
+		}
 		switch {
 		case a.profile != nil:
 			return a, a.profile.update(a, msg)
@@ -145,6 +186,8 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, a.people.updateFilter(a, msg)
 		}
 		switch msg.String() {
+		case ":":
+			return a, a.openLine(true, "")
 		case "?":
 			a.help = true
 			return a, nil
@@ -172,6 +215,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	default:
 		// Cursor blink and paste messages for whichever input is live.
+		if a.line != nil {
+			var cmd tea.Cmd
+			a.line.input, cmd = a.line.input.Update(msg)
+			a.refreshLine()
+			return a, cmd
+		}
 		switch {
 		case a.profile != nil:
 			return a, a.profile.passthrough(msg)
@@ -207,6 +256,15 @@ func (a *App) onEvent(e hub.Event) {
 		}
 	case hub.Profile:
 		a.reloadPeople()
+	case hub.Preview:
+		// A link somewhere has a preview now.
+		// If it is in a post on screen, this is where it appears.
+		a.loadListPreviews()
+		a.threads.keepListVisible(a)
+		if a.threads.open != nil {
+			a.loadPreviews()
+			a.threads.keepVisible(a)
+		}
 	}
 }
 
@@ -225,6 +283,7 @@ func (a *App) View() tea.View {
 	var body string
 	var hints []hint
 	where := ""
+	a.shots = nil
 	switch {
 	case a.w < 60 || a.h < 12:
 		body = sDim.Render("forge-bbs needs a terminal of at least 60 x 12.")
@@ -241,15 +300,42 @@ func (a *App) View() tea.View {
 	default:
 		body, hints, where = a.people.view(a)
 	}
-	lines := strings.Split(body, "\n")
+	lines := column(strings.Split(body, "\n"), a.w, a.bodyH())
+	small := a.w < 60 || a.h < 12
+	bottom := ""
+	switch {
+	case small:
+	case a.line != nil:
+		under := lines
+		lines, bottom = a.overlay(lines)
+		hints = a.line.hints()
+		// Whatever the command line drew over, a picture must not cover.
+		covered := map[int]bool{}
+		for i := range lines {
+			if i < len(under) && lines[i] != under[i] {
+				covered[i+bodyTop] = true
+			}
+		}
+		a.shots = hideUnder(a.shots, covered)
+	case !a.help:
+		hints = a.withLineHint(hints)
+	}
 	out := make([]string, 0, a.h)
 	out = append(out, a.topBar(), paint(strings.Repeat(" ", a.w))) // one row of air under the menu
-	for _, l := range column(lines, a.w, a.bodyH()) {
+	for _, l := range lines {
 		out = append(out, paint(l))
 	}
-	out = append(out, a.statusBar(hints, where))
+	if bottom != "" {
+		// The command line takes the status bar's row, as in vim.
+		out = append(out, paint(bottom))
+	} else {
+		out = append(out, a.statusBar(hints, where))
+	}
 	v := tea.NewView(strings.Join(out, "\n"))
 	v.AltScreen = true
+	if !small {
+		v.Images = a.shots
+	}
 	// Ask the terminal for the Forge ground too, so resizes and margins
 	// match. Every cell is painted anyway for terminals that ignore this.
 	v.BackgroundColor = cInk1
@@ -317,6 +403,8 @@ func (a *App) helpView() (string, []hint, string) {
 		{"j / k", "move down and up (arrow keys work too)"},
 		{"enter", "open the selected board, post or person"},
 		{"q or esc", "go back; q on a top-level screen quits"},
+		{":", "a command line, as in vim: it lists what fits as you type"},
+		{"ctrl+k", "search what this screen can do, and run it; works in a text box too"},
 		{"", ""},
 		{"posts", ""},
 		{"b", "list every board; space there joins or leaves one"},
@@ -326,9 +414,9 @@ func (a *App) helpView() (string, []hint, string) {
 		{"r", "reply to the selected reply; R replies to the original post (OP)"},
 		{"enter", "on \"N more replies\": step into the replies folded under it"},
 		{"+", "mark the selected reply helpful"},
+		{"y", "copy a link from the selected post (cmd-click or ctrl-click opens one)"},
 		{"h / l", "left and right: back out of a post or list, into one"},
 		{"m", "mark every post on this board read; M does every board"},
-		{"a", "accept the selected reply as the answer (your posts)"},
 		{"", ""},
 		{"chat", ""},
 		{"enter", "send; esc leaves the input so the keys below work"},
@@ -338,6 +426,12 @@ func (a *App) helpView() (string, []hint, string) {
 		{"people", ""},
 		{"/", "filter by handle, name, or skill"},
 		{"e", "edit your profile"},
+		{"", ""},
+		{"commands", ""},
+		{":w  :q", "save what you are writing; go back (:q! leaves it unsaved)"},
+		{":b name", "open a board; :bn and :bp are the next and the one before"},
+		{":chat room", "open a chat room; :people rust filters people"},
+		{":12  :$", "put the cursor on row 12; on the last row"},
 	}
 	lines := []string{"", sStrong.Render("  forge-bbs keys"), ""}
 	for _, r := range rows {
@@ -384,19 +478,8 @@ func (a *App) reloadThreads() {
 			a.threads.ti = i
 		}
 	}
-	a.reloadPreview()
-}
-
-func (a *App) reloadPreview() {
-	a.threads.preview = nil
-	if t := a.threads.current(); t != nil {
-		posts, err := a.st.Posts(a.ctx, a.me.ID, t.ID)
-		if err != nil {
-			a.fail(err)
-			return
-		}
-		a.threads.preview = posts
-	}
+	a.loadListPreviews()
+	a.threads.keepListVisible(a)
 }
 
 func (a *App) reloadPosts() {
@@ -422,6 +505,7 @@ func (a *App) reloadPosts() {
 	}
 	a.threads.open = fresh
 	a.threads.all = posts
+	a.loadPreviews()
 	a.threads.rebuild()
 	a.threads.selectPost(keep)
 	a.fail(a.st.MarkRead(a.ctx, t.ID, a.me.ID))

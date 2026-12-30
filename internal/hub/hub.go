@@ -17,6 +17,7 @@ const (
 	Thread               // a thread was created or replied to (BoardID, ThreadID)
 	Presence             // someone connected or disconnected
 	Profile              // a member changed their profile
+	Preview              // a link in some post has a preview now
 )
 
 // Event is one thing that happened.

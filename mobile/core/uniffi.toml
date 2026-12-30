@@ -1,0 +1,7 @@
+[bindings.swift]
+# The C side is its own module, which the xcframework carries.
+ffi_module_name = "ForgeBBSCoreFFI"
+ffi_module_filename = "ForgeBBSCoreFFI"
+
+[bindings.kotlin]
+package_name = "dev.forgeut.bbs.core"

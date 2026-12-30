@@ -40,7 +40,7 @@ func findBoard(boards []*store.Board, slug string) *store.Board {
 // row is one line of a list of posts.
 type row struct {
 	Href  string
-	Mark  string // new, answered, question, show or plain
+	Mark  string // new, question, show or plain
 	Title string
 	Meta  string
 	At    time.Time
@@ -49,6 +49,32 @@ type row struct {
 	// of its notices are unread.
 	Group    string
 	GroupNew int
+	// Body is what the post says and Previews what its links lead to, for
+	// a list that shows each post whole: the feed and a board. Both are
+	// empty in notifications, where a row is news about a post.
+	Body     template.HTML
+	Previews []previewView
+}
+
+// cardRows are the rows of a list of posts, each with the post's text and
+// its previews.
+func (s *Server) cardRows(r *http.Request, list []*store.Thread, withBoard bool) []row {
+	// A card is its opening post, so that is whose links are looked up.
+	posts := make([]*store.Post, 0, len(list))
+	for _, t := range list {
+		posts = append(posts, &store.Post{ID: t.ID, Body: t.Body})
+	}
+	previews := s.cfg.Previews.ForPosts(r.Context(), posts)
+	rows := make([]row, 0, len(list))
+	for _, t := range list {
+		row := threadRow(t, withBoard)
+		if strings.TrimSpace(t.Body) != "" {
+			row.Body = renderBody(t.Body)
+		}
+		row.Previews = previewViews(previews[t.ID])
+		rows = append(rows, row)
+	}
+	return rows
 }
 
 type listData struct {
@@ -69,8 +95,6 @@ func mark(t *store.Thread) string {
 	switch {
 	case t.Unread:
 		return "new"
-	case t.Answered():
-		return "answered"
 	case t.Kind == store.KindShow:
 		return "show"
 	case t.Kind == store.KindQuestion:
@@ -117,9 +141,7 @@ func (s *Server) feed(w http.ResponseWriter, r *http.Request) {
 		Scope:  "feed",
 		Return: "/",
 	}
-	for _, t := range list {
-		d.Rows = append(d.Rows, threadRow(t, true))
-	}
+	d.Rows = s.cardRows(r, list, true)
 	p.Data = d
 	s.show(w, http.StatusOK, "list.html", p)
 }
@@ -192,9 +214,7 @@ func (s *Server) board(w http.ResponseWriter, r *http.Request) {
 		ScopeBoard: b.Slug,
 		Return:     "/b/" + b.Slug,
 	}
-	for _, t := range list {
-		d.Rows = append(d.Rows, threadRow(t, false))
-	}
+	d.Rows = s.cardRows(r, list, false)
 	p.Data = d
 	s.show(w, http.StatusOK, "list.html", p)
 }
@@ -320,18 +340,45 @@ type postView struct {
 	*store.Post
 	Depth   int
 	Opening bool
-	Answer  bool
 	Mine    bool
 	Body    template.HTML
+	// Previews are what the post's links lead to: pictures, and pages
+	// that say what they are.
+	Previews []previewView
+}
+
+// previewView is a link preview as a page draws it.
+type previewView struct {
+	*store.Preview
+	// Picture is true when the link is to a picture, which is then shown
+	// whole. Otherwise it is a page, drawn as a card.
+	Picture bool
+	// Src is where the stored picture is served from. Empty without one.
+	Src string
+}
+
+// mediaPath is where a stored picture is served.
+func mediaPath(name string) string {
+	if name == "" {
+		return ""
+	}
+	return "/media/" + name
+}
+
+func previewViews(found []*store.Preview) []previewView {
+	out := make([]previewView, 0, len(found))
+	for _, p := range found {
+		out = append(out, previewView{Preview: p, Picture: p.Kind == store.PreviewImage, Src: mediaPath(p.Image)})
+	}
+	return out
 }
 
 type participant struct{ Handle, Helps string }
 
 type threadData struct {
-	T         *store.Thread
-	Posts     []postView
-	People    []participant
-	CanAccept bool
+	T      *store.Thread
+	Posts  []postView
+	People []participant
 	// ReplyTo is the reply being answered, nil when answering the post.
 	ReplyTo *store.Post
 	Draft   string
@@ -391,13 +438,14 @@ func (s *Server) showThread(w http.ResponseWriter, r *http.Request, status int, 
 		return
 	}
 	posts, depth := forum.Tree(raw)
-	d := threadData{T: t, CanAccept: t.AuthorID == m.ID || m.IsAdmin(), Draft: draft, Error: problem}
+	previews := s.cfg.Previews.ForPosts(ctx, posts)
+	d := threadData{T: t, Draft: draft, Error: problem}
 	seen := map[string]bool{}
 	for i, post := range posts {
 		d.Posts = append(d.Posts, postView{
 			Post: post, Depth: min(depth[i], maxDepth), Opening: i == 0,
-			Answer: post.ID == t.AnswerPostID, Mine: post.AuthorID == m.ID,
-			Body: renderBody(post.Body),
+			Mine: post.AuthorID == m.ID,
+			Body: renderBody(post.Body), Previews: previewViews(previews[post.ID]),
 		})
 		if !seen[post.AuthorHandle] {
 			seen[post.AuthorHandle] = true
@@ -438,12 +486,6 @@ func (s *Server) reply(w http.ResponseWriter, r *http.Request) {
 func (s *Server) helpful(w http.ResponseWriter, r *http.Request) {
 	s.onPost(w, r, func(t *store.Thread, postID int64, m *store.Member) error {
 		return s.st.ToggleHelpful(r.Context(), postID, m.ID)
-	})
-}
-
-func (s *Server) answer(w http.ResponseWriter, r *http.Request) {
-	s.onPost(w, r, func(t *store.Thread, postID int64, m *store.Member) error {
-		return s.st.SetAnswer(r.Context(), t.ID, postID, m)
 	})
 }
 

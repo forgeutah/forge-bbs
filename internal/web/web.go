@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"charm.land/log/v2"
 
 	"github.com/forgeutah/forge-bbs/internal/hub"
+	"github.com/forgeutah/forge-bbs/internal/preview"
 	"github.com/forgeutah/forge-bbs/internal/store"
 )
 
@@ -45,6 +47,9 @@ type Config struct {
 	AuthURL string
 	// SSHHost is shown as the "ssh …" hint in the footer.
 	SSHHost string
+	// Previews finds what is behind the links in posts. Nil leaves links
+	// as plain links.
+	Previews *preview.Service
 }
 
 // Server is the web front end. Create one with New.
@@ -106,7 +111,6 @@ func (s *Server) Handler() http.Handler {
 	member.HandleFunc("GET /t/{id}", s.thread)
 	member.HandleFunc("POST /t/{id}/reply", s.reply)
 	member.HandleFunc("POST /t/{id}/helpful", s.helpful)
-	member.HandleFunc("POST /t/{id}/answer", s.answer)
 	member.HandleFunc("GET /chat", s.chat)
 	member.HandleFunc("GET /chat/{room}", s.chat)
 	member.HandleFunc("POST /chat/{room}", s.say)
@@ -118,6 +122,8 @@ func (s *Server) Handler() http.Handler {
 	member.HandleFunc("POST /welcome/skip", s.skipWelcome)
 	member.HandleFunc("GET /handles", s.handles)
 	member.HandleFunc("GET /events", s.events)
+	member.HandleFunc("GET /media/{name}", s.media)
+	s.apiRoutes(member)
 	member.HandleFunc("/", s.notFound)
 
 	static, _ := fs.Sub(staticFS, "static")
@@ -169,6 +175,29 @@ func secure(next http.Handler) http.Handler {
 		h.Set("Cache-Control", "no-store")
 		next.ServeHTTP(w, r)
 	})
+}
+
+// media serves a picture kept for a link preview. Like everything else it
+// is for members only. The bytes were written by this server (see
+// preview.Service), and a name is the hash of its bytes, so a picture never
+// changes and a browser may keep it.
+func (s *Server) media(w http.ResponseWriter, r *http.Request) {
+	path, mediaType, ok := s.cfg.Previews.Path(r.PathValue("name"))
+	if !ok {
+		s.notFound(w, r)
+		return
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		s.notFound(w, r)
+		return
+	}
+	defer f.Close()
+	h := w.Header()
+	h.Set("Content-Type", mediaType)
+	h.Set("Cache-Control", "private, max-age=31536000, immutable")
+	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	http.ServeContent(w, r, "", time.Time{}, f)
 }
 
 func cacheStatic(next http.Handler) http.Handler {
