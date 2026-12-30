@@ -40,6 +40,13 @@ func loadPages() (pages, error) {
 			return s
 		},
 		"sub": func(a, b int) int { return a - b },
+		// said is a chat message: plain text, with its links and @handles
+		// picked out as they are in a post.
+		"said": func(body string) template.HTML {
+			var out strings.Builder
+			writeSpans(&out, forum.Inline(body))
+			return template.HTML(out.String())
+		},
 	}
 	out := pages{}
 	for _, name := range pageFiles {
@@ -175,18 +182,26 @@ func renderBody(body string) template.HTML {
 			continue
 		}
 		out.WriteString(`<div class="prose">`)
-		for _, sp := range b.Spans {
-			esc := html.EscapeString(sp.Text)
-			switch sp.Kind {
-			case forum.SpanLink:
-				out.WriteString(`<a href="` + html.EscapeString(sp.Target) + `" rel="noopener noreferrer nofollow">` + esc + `</a>`)
-			case forum.SpanMention:
-				out.WriteString(`<a class="at" href="/u/` + html.EscapeString(sp.Target) + `">` + esc + `</a>`)
-			default:
-				out.WriteString(esc)
-			}
-		}
+		writeSpans(&out, b.Spans)
 		out.WriteString("</div>")
 	}
 	return template.HTML(out.String())
+}
+
+// writeSpans writes a run of text as HTML: escaped, with links clickable
+// and each @handle leading to the person. A handle named in the text is
+// marked ref, so it is drawn lighter than the text around it and not in the
+// color of the author's name at the head of a post or chat line.
+func writeSpans(out *strings.Builder, spans []forum.Span) {
+	for _, sp := range spans {
+		esc := html.EscapeString(sp.Text)
+		switch sp.Kind {
+		case forum.SpanLink:
+			out.WriteString(`<a href="` + html.EscapeString(sp.Target) + `" rel="noopener noreferrer nofollow">` + esc + `</a>`)
+		case forum.SpanMention:
+			out.WriteString(`<a class="at ref" href="/u/` + html.EscapeString(sp.Target) + `">` + esc + `</a>`)
+		default:
+			out.WriteString(esc)
+		}
+	}
 }

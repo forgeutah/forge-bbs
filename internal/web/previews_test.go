@@ -168,7 +168,7 @@ func TestListsShowEachPostWhole(t *testing.T) {
 		for _, want := range []string{
 			` href="/t/` + itoa(made.ID) + `">`,
 			`<div class="row-text"><div class="prose">a cat <a href="` + catLink + `"`,
-			`<a class="at" href="/u/sam">@sam</a> &lt;b&gt;`,
+			`<a class="at ref" href="/u/sam">@sam</a> &lt;b&gt;`,
 			`<a class="shot" href="` + catLink + `" rel="noopener noreferrer nofollow"><img src="/media/` + pic + `"`,
 			`just words`, `<pre><code>code here</code></pre>`,
 			`data-live="thread preview"`,

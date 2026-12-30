@@ -18,7 +18,7 @@
       <input type="hidden" name="chat" value="{{.Room.Name}}">
       <div class="msgs" id="msgs" data-live="chat:{{.Room.Key}}" data-stick tabindex="0" aria-label="Messages">
         {{range .Msgs}}
-        <label class="msg"><input type="checkbox" name="m" value="{{.ID}}" aria-label="Select this message"><time class="dim" datetime="{{stamp .CreatedAt}}" data-clock>{{clock .CreatedAt}}</time> <a class="at" href="/u/{{.AuthorHandle}}">@{{.AuthorHandle}}</a> <span class="said">{{.Body}}</span></label>
+        <label class="msg"><input type="checkbox" name="m" value="{{.ID}}" aria-label="Select this message"><time class="dim" datetime="{{stamp .CreatedAt}}" data-clock>{{clock .CreatedAt}}</time> <a class="at" href="/u/{{.AuthorHandle}}">@{{.AuthorHandle}}</a> <span class="said">{{said .Body}}</span></label>
         {{else}}
         <p class="empty">Quiet in here. Say hello.</p>
         {{end}}
