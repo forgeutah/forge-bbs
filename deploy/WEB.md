@@ -80,7 +80,7 @@ forge-proxy and forge-proxy forwards the SSH port to the BBS (RUNBOOK.md,
 |---|---|
 | `FORGE_BBS_WEB_ADDR` | Where the web front end listens. Setting it is what turns it on. |
 | `FORGE_BBS_PROXY_SECRET` | forge-proxy's `PROXY_SECRET`. Required once the front end is on. Several values separated by commas are all accepted, for rotating it. |
-| `FORGE_BBS_SLACK_TEAM_ID` | When set, a request for any other workspace is refused. |
+| `FORGE_BBS_SLACK_TEAM_ID` | When set, a request for any other workspace is refused. A member with no Slack identity (signed in to forge-proxy with LinkKeys alone) is not checked against it. |
 | `FORGE_BBS_WEB_URL` | The public address. forge-proxy rewrites the `Host` header, so this is how a form post from an older browser is recognised as coming from the site's own pages. |
 | `FORGE_BBS_AUTH_URL` | Where "account and sign out" links to: forge-proxy's portal. Defaults to `FORGE_BBS_PROXY_URL` only when that is an `https://` address, so set it when the proxy is reached over the tailnet. |
 | `FORGE_BBS_SSH_HOST` | The name in the footer's `ssh …` hint. Default `bbs.forgeut.dev`. |
