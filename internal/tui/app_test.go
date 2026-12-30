@@ -944,3 +944,24 @@ func TestAnOpenPostLeadsWithAuthorThenTitle(t *testing.T) {
 	}
 	dump(t, "13-open-post", a)
 }
+
+// Tab in chat is for finishing a name. When there is none to finish it
+// does nothing: the message keeps the keyboard, and esc is the way out.
+func TestTabStaysInTheChatMessage(t *testing.T) {
+	w := newWorld(t)
+	a := w.join(t, 1, "tomk")
+	w.join(t, 2, "sandy")
+	press(a, "esc", "2", "enter", "hello ", "tab", "there")
+	if !a.chat.typing || a.chat.input.Value() != "hello there" {
+		t.Fatalf("tab left the message: typing=%v value=%q", a.chat.typing, a.chat.input.Value())
+	}
+	// It still finishes a name.
+	press(a, " @san", "tab")
+	if got := a.chat.input.Value(); !a.chat.typing || !strings.HasPrefix(got, "hello there @sandy") {
+		t.Fatalf("tab did not finish the name: %q", got)
+	}
+	press(a, "esc")
+	if a.chat.typing {
+		t.Fatal("esc should leave the message")
+	}
+}

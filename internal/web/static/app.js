@@ -376,7 +376,13 @@
     field.addEventListener("click", track);
     field.addEventListener("blur", function () { setTimeout(close, 100); });
     field.addEventListener("keydown", function (ev) {
-      if (list.hidden || !matches.length) return;
+      if (list.hidden || !matches.length) {
+        // In chat, tab is for finishing a name. With no name to finish it
+        // does nothing: it must not walk off to the next thing on the
+        // page mid-sentence. shift+tab and esc still leave the field.
+        if (ev.key === "Tab" && !ev.shiftKey && "keepTab" in field.dataset) ev.preventDefault();
+        return;
+      }
       switch (ev.key) {
         case "ArrowDown": sel = (sel + 1) % matches.length; draw(); break;
         case "ArrowUp": sel = (sel + matches.length - 1) % matches.length; draw(); break;

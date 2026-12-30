@@ -114,7 +114,11 @@ func (c *chatView) updateTyping(a *App, msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	switch msg.String() {
-	case "esc", "tab":
+	case "tab":
+		// Tab is for finishing a name. With no name to finish it does
+		// nothing, and the message being typed keeps the keyboard.
+		return nil
+	case "esc":
 		c.typing = false
 		c.input.Blur()
 		return nil
