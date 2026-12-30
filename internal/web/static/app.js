@@ -403,6 +403,8 @@
   // by what they are called.
 
   keys = (function () {
+    // The keys work from here on, so the page may show them: see .tabkey.
+    document.documentElement.classList.add("has-keys");
     var $ = function (sel, root) { return (root || document).querySelector(sel); };
     var $$ = function (sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); };
 

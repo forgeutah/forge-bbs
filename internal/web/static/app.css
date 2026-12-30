@@ -87,6 +87,11 @@ ul.plain, ul.rows { list-style: none; margin: 0; padding: 0; }
 }
 .tabs a:hover { color: var(--white); text-decoration: none; }
 .tabs a[aria-current] { color: var(--white); font-weight: 700; border-bottom-color: var(--ember); }
+/* The key that goes to each section, before its name, as the terminal's top
+   bar has it. Only where the keys work: the script that listens for them
+   marks the page, and a phone has no keyboard to press them on. */
+.tabkey { display: none; color: var(--white); font-weight: 700; margin-right: 0.45rem; }
+.has-keys .tabkey { display: inline; }
 .count { color: var(--ember); font-weight: 700; margin-left: 0.4rem; }
 .who { display: flex; gap: 1rem; white-space: nowrap; color: var(--dim); }
 
@@ -431,7 +436,7 @@ main:has(.chat) { padding: 0; display: flex; min-height: 0; }
 @media (max-width: 46rem) { .cmd-list b { display: none; } }
 
 /* Key hints are for a keyboard. A phone does not get them. */
-@media (pointer: coarse) { .keys { display: none; } }
+@media (pointer: coarse) { .keys, .has-keys .tabkey { display: none; } }
 
 /* -------------------------------------------------------------- narrow */
 

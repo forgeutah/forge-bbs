@@ -13,9 +13,9 @@
 <header class="bar">
   <a class="brand" href="/">FORGE UTAH</a>
   <nav class="tabs" aria-label="Sections">
-    <a href="/"{{if eq .Tab "posts"}} aria-current="page"{{end}}>posts</a>
-    <a href="/chat"{{if eq .Tab "chat"}} aria-current="page"{{end}}>chat<span class="count" id="chat-count" hidden></span></a>
-    <a href="/people"{{if eq .Tab "people"}} aria-current="page"{{end}}>people</a>
+    <a href="/"{{if eq .Tab "posts"}} aria-current="page"{{end}}><b class="tabkey" aria-hidden="true">1</b>posts</a>
+    <a href="/chat"{{if eq .Tab "chat"}} aria-current="page"{{end}}><b class="tabkey" aria-hidden="true">2</b>chat<span class="count" id="chat-count" hidden></span></a>
+    <a href="/people"{{if eq .Tab "people"}} aria-current="page"{{end}}><b class="tabkey" aria-hidden="true">3</b>people</a>
   </nav>
   <div class="who" id="who" data-live="presence profile">
     <span class="online"><span class="on">●</span> {{.Online}} online</span>
