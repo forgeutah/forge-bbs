@@ -291,6 +291,13 @@ pre code { color: var(--text); }
 .post-actions form { margin: 0; }
 .post-actions a, .post-actions button.link { color: var(--dim); }
 .post-actions a:hover, .post-actions button.link:hover { color: var(--cyan); }
+.post-actions a.danger:hover { color: var(--ember); }
+/* A reply that was deleted, kept as a place for the replies under it. */
+.post.gone { padding-bottom: 0.4rem; }
+/* The page that asks before deleting: what is about to go. */
+.doomed { margin: 0 0 1rem; padding: 0.4rem 0.9rem; border-left: 3px solid var(--ember); background: var(--ink-2); max-width: var(--measure); }
+.doomed p { margin: 0.3rem 0; }
+.btn.danger { background: var(--flame); border-color: var(--flame); color: var(--white); font-weight: 700; }
 
 /* --------------------------------------------------------------- forms */
 

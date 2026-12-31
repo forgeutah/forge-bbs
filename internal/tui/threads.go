@@ -60,6 +60,10 @@ type threadsView struct {
 	scroll int
 	// reserve is how many rows at the bottom the inline reply box is using.
 	reserve int
+	// deleting is what D has just asked about: a post's id, or a thread's
+	// as a negative number. The next D deletes it; any other key clears
+	// this. See askDelete.
+	deleting int64
 	// titleEnd is the line after the title in the open thread's lines, as
 	// last laid out. Zero when the opening post is not among them.
 	titleEnd int
@@ -185,6 +189,10 @@ func (t *threadsView) reveal(id int64) {
 }
 
 func (t *threadsView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
+	// A delete that was asked about stands for one key only.
+	if msg.String() != "D" {
+		t.deleting = 0
+	}
 	if t.open != nil {
 		return t.updateOpen(a, msg)
 	}
@@ -245,6 +253,8 @@ func (t *threadsView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 	switch key {
 	case "y":
 		return a.copyLink("")
+	case "D":
+		a.askDelete()
 	case "j", "down":
 		t.moveCard(a, 1)
 	case "k", "up":
@@ -490,6 +500,8 @@ func (t *threadsView) updateOpen(a *App, msg tea.KeyPressMsg) tea.Cmd {
 		}
 	case "y":
 		return a.copyLink("")
+	case "D":
+		a.askDelete()
 	case "j", "down":
 		t.movePost(a, 1)
 	case "k", "up":
@@ -507,6 +519,10 @@ func (t *threadsView) updateOpen(a *App, msg tea.KeyPressMsg) tea.Cmd {
 		// conversation goes. R answers the thread wherever the cursor is.
 		var to *store.Post
 		if p := t.post(); msg.String() == "r" && p != nil && len(t.all) > 0 && p.ID != t.all[0].ID {
+			if p.Deleted {
+				a.say("%s", msgGone)
+				return nil
+			}
 			to = p
 		}
 		a.compose = newReplyComposer(a, t.open, to)
@@ -514,7 +530,7 @@ func (t *threadsView) updateOpen(a *App, msg tea.KeyPressMsg) tea.Cmd {
 		t.keepVisible(a)
 		return a.compose.focus()
 	case "+", "=":
-		if p := t.post(); p != nil {
+		if p := t.post(); p != nil && !p.Deleted {
 			if err := a.st.ToggleHelpful(a.ctx, p.ID, a.me.ID); err != nil {
 				a.fail(err)
 				break
@@ -713,6 +729,9 @@ func (t *threadsView) view(a *App) (string, []hint, string) {
 	if t.focus == focusList && len(a.selectedLinks()) > 0 {
 		hints = append(hints, hint{"y", "copy link"})
 	}
+	if cur := t.current(); t.focus == focusList && t.mode != viewNotes && cur != nil && (cur.AuthorID == a.me.ID || a.me.CanModerate()) {
+		hints = append(hints, hint{"D", "delete"})
+	}
 	if t.focus == focusBoards {
 		hints = append(hints, hint{"space", "join/leave"})
 	} else {
@@ -819,6 +838,11 @@ func (t *threadsView) layoutShots(a *App, w int) (lines []string, starts []int, 
 			mark = sFlame.Render("▌") + " "
 		}
 		head := sCyan.Render("@"+p.AuthorHandle) + sDim.Render(" · "+ago(p.CreatedAt, now))
+		if p.Deleted {
+			// A reply that is gone, kept as a place for the replies
+			// under it.
+			head = sDim.Render("[deleted] · " + ago(p.CreatedAt, now))
+		}
 		if p.Helpful > 0 {
 			word := plural(p.Helpful, "person", "people")
 			head += sDim.Render("  · " + word + " found this helpful")
@@ -959,7 +983,7 @@ func (t *threadsView) viewOpen(a *App) (string, []hint, string) {
 		rl = append(rl, "", " "+sLabel.Render("IN THIS POST"))
 		seen := map[string]bool{}
 		for _, p := range t.posts {
-			if !seen[p.AuthorHandle] {
+			if !p.Deleted && !seen[p.AuthorHandle] {
 				seen[p.AuthorHandle] = true
 				rl = append(rl, " "+sCyan.Render("@"+p.AuthorHandle)+" "+sDim.Render(fit(p.AuthorHelps, max(railW-len(p.AuthorHandle)-4, 0))))
 			}
@@ -973,6 +997,9 @@ func (t *threadsView) viewOpen(a *App) (string, []hint, string) {
 	hints := []hint{{"j/k", "next reply"}, {"r", "reply to this"}, {"R", "reply to OP"}, {"+", "helpful"}, {"h", "back"}}
 	if len(a.selectedLinks()) > 0 {
 		hints = append(hints[:4:4], hint{"y", "copy link"}, hint{"h", "back"})
+	}
+	if a.me.CanDelete(t.post()) {
+		hints = append(hints[:len(hints)-1:len(hints)-1], hint{"D", "delete"}, hint{"h", "back"})
 	}
 	if n := t.foldedAt(); n > 0 {
 		hints = append([]hint{{"enter", "open " + plural(n, "more reply", "more replies")}}, hints...)

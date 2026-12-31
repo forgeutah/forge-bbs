@@ -104,6 +104,8 @@ func (p *peopleView) update(a *App, msg tea.KeyPressMsg) tea.Cmd {
 	case "e":
 		a.profile = newProfileForm(a.me, false)
 		return a.profile.focus()
+	case "M":
+		a.toggleModerator()
 	}
 	return nil
 }
@@ -174,6 +176,9 @@ func (p *peopleView) view(a *App) (string, []hint, string) {
 		var dl []string
 		if m := p.current(); m != nil {
 			dl = append(dl, " "+sStrong.Render("@"+m.Handle), " "+sDim.Render(fit(m.Name, dw-2)), " "+sDim.Render("member since "+m.CreatedAt.Format("Jan 2006")))
+			if m.CanModerate() {
+				dl = append(dl, " "+sAmber.Render("◆ moderator"))
+			}
 			section := func(label, value string) {
 				if value == "" {
 					value = "—"
@@ -200,6 +205,13 @@ func (p *peopleView) view(a *App) (string, []hint, string) {
 		cols = append(cols, column(dl, dw, h))
 	}
 	hints := []hint{{"j/k", "move"}, {"/", "filter"}, {"e", "edit my profile"}, {"?", "help"}, {"q", "quit"}}
+	if m := p.current(); m != nil && a.me.IsAdmin() {
+		word := "make moderator"
+		if m.Moderator {
+			word = "unmake moderator"
+		}
+		hints = append(hints[:3:3], hint{"M", word}, hint{"?", "help"}, hint{"q", "quit"})
+	}
 	if p.filtering {
 		hints = []hint{{"enter", "done"}, {"esc", "done"}}
 	}

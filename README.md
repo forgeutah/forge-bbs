@@ -285,6 +285,8 @@ Palette, as in `internal/tui/styles.go`: backgrounds `#0B0E13`, `#11151C`,
   copies the selected post's link to your clipboard, and asks which when
   there are several. (The BBS cannot open a browser on your machine; both
   of these are your terminal's doing, through OSC 8 and OSC 52.)
+- **Deleting.** You can delete a post or reply you wrote; a moderator can
+  delete anyone's. See [Deleting and moderators](#deleting-and-moderators).
 - **@ completes handles.** Type `@` in a post, a reply or chat and the
   first three matching members appear above the text, narrowing as you
   type. `tab` or `enter` picks one, the arrows choose, `esc` closes the
@@ -463,6 +465,48 @@ does in a browser shows up in another member's terminal at once.
 - **What is not:** the login animation, and folding deep replies.
 
 [deploy/WEB.md](deploy/WEB.md) is how to turn it on.
+
+## Deleting and moderators
+
+A member can delete what they wrote. A moderator can delete what anyone
+wrote.
+
+- **A reply** is gone for everyone. If other replies sit under it, they
+  stay, under a line that says `[deleted]` with no name and no text.
+- **A post** takes its replies with it, whoever wrote them, and the
+  question before deleting says how many. Someone who has it open is put
+  back on the list and told it was deleted.
+- **It asks first.** In the terminal `D` asks and a second `D` deletes; any
+  other key calls it off (`:delete` asks too, `:delete!` does not). On the
+  web the `delete` link under a post leads to a page that shows what is
+  about to go, with the button on it.
+- **Nothing is removed from the database.** The row is marked with who
+  deleted it and when (`deleted_by`, `deleted_at` on `posts` and
+  `threads`), and every query leaves marked rows out. Bringing one back is
+  setting `deleted_at` to 0 by hand; there is no button for it.
+
+Who is a moderator:
+
+- **Anyone forge-proxy gives the `admin` or `moderator` role.**
+- **Anyone an admin makes one here.** In the terminal, `M` on a person in
+  people; on the web, the button on their page (`/u/handle`). The same
+  again takes it back. Only an admin sees either, and an admin is whoever
+  forge-proxy says is one, so the BBS cannot be talked into it.
+- **From the server**, when nobody has the admin role yet:
+
+  ```sh
+  sudo -u forge-bbs FORGE_BBS_DATA_DIR=/var/lib/forge-bbs forge-bbs moderator clint
+  sudo -u forge-bbs FORGE_BBS_DATA_DIR=/var/lib/forge-bbs forge-bbs moderator clint off
+  ```
+
+  This works while the server is running. A member connected over SSH at
+  the time gets the change on their next connection.
+
+A moderator's page says so. A moderator can delete, and nothing else: they
+cannot make other moderators.
+
+Not done: editing a post, deleting chat messages (chat clears itself after
+seven days), and a list of what was deleted and by whom.
 
 ## Link previews
 

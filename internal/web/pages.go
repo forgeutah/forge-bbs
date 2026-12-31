@@ -345,6 +345,9 @@ type postView struct {
 	// Previews are what the post's links lead to: pictures, and pages
 	// that say what they are.
 	Previews []previewView
+	// CanDelete says whether this member may delete it: it is theirs, or
+	// they moderate.
+	CanDelete bool
 }
 
 // previewView is a link preview as a page draws it.
@@ -446,8 +449,9 @@ func (s *Server) showThread(w http.ResponseWriter, r *http.Request, status int, 
 			Post: post, Depth: min(depth[i], maxDepth), Opening: i == 0,
 			Mine: post.AuthorID == m.ID,
 			Body: renderBody(post.Body), Previews: previewViews(previews[post.ID]),
+			CanDelete: m.CanDelete(post),
 		})
-		if !seen[post.AuthorHandle] {
+		if !post.Deleted && !seen[post.AuthorHandle] {
 			seen[post.AuthorHandle] = true
 			d.People = append(d.People, participant{post.AuthorHandle, post.AuthorHelps})
 		}
@@ -489,6 +493,124 @@ func (s *Server) helpful(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// deleteData is the page that asks before a post or reply is deleted.
+type deleteData struct {
+	T    *store.Thread
+	Post *store.Post
+	Body template.HTML
+	// Whole is true when Post is the opening post, so the whole thread
+	// goes.
+	Whole bool
+	Mine  bool
+}
+
+// deletable finds the post a delete request names, in the thread its
+// address names, and checks the member may delete it. When it returns
+// false the response has been written.
+func (s *Server) deletable(w http.ResponseWriter, r *http.Request, raw string) (*store.Thread, *store.Post, bool, bool) {
+	t, ok := s.threadID(w, r)
+	if !ok {
+		return nil, nil, false, false
+	}
+	m := me(r)
+	postID, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil {
+		http.Error(w, "which one?", http.StatusBadRequest)
+		return nil, nil, false, false
+	}
+	posts, err := s.st.Posts(r.Context(), m.ID, t.ID)
+	if err != nil {
+		s.fail(w, r, err)
+		return nil, nil, false, false
+	}
+	for i, p := range posts {
+		if p.ID != postID || p.Deleted {
+			continue
+		}
+		if !m.CanDelete(p) {
+			s.sayMessage(w, r, http.StatusForbidden, "Not yours to delete", "Only the person who wrote it, or a moderator, can delete it.")
+			return nil, nil, false, false
+		}
+		return t, p, i == 0, true
+	}
+	s.say404(w, r, "That is not in this post. It may have been deleted already.")
+	return nil, nil, false, false
+}
+
+// askDelete is the page between the delete link and the deleting: what is
+// about to go, and a button to say so. It works without scripts, and a
+// stray click on the link costs nothing.
+func (s *Server) askDelete(w http.ResponseWriter, r *http.Request) {
+	t, post, whole, ok := s.deletable(w, r, r.URL.Query().Get("post"))
+	if !ok {
+		return
+	}
+	p, _, err := s.newPage(w, r, "posts", "board:"+t.BoardSlug, "Delete?")
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	p.Data = deleteData{T: t, Post: post, Body: renderBody(post.Body), Whole: whole, Mine: post.AuthorID == p.Me.ID}
+	s.show(w, http.StatusOK, "delete.html", p)
+}
+
+func (s *Server) delete(w http.ResponseWriter, r *http.Request) {
+	t, post, _, ok := s.deletable(w, r, r.PostFormValue("post"))
+	if !ok {
+		return
+	}
+	m := me(r)
+	_, whole, err := s.st.DeletePost(r.Context(), post.ID, m)
+	switch {
+	case errors.Is(err, store.ErrNotYours):
+		s.sayMessage(w, r, http.StatusForbidden, "Not yours to delete", "Only the person who wrote it, or a moderator, can delete it.")
+		return
+	case errors.Is(err, sql.ErrNoRows):
+		// Deleted by someone else between the question and the answer.
+	case err != nil:
+		s.fail(w, r, err)
+		return
+	}
+	s.hub.Publish(hub.Event{Kind: hub.Thread, BoardID: t.BoardID, ThreadID: t.ID, MemberID: m.ID})
+	if whole {
+		setFlash(w, "ok", "Post deleted.")
+		back(w, r, "/b/"+t.BoardSlug)
+		return
+	}
+	setFlash(w, "ok", "Reply deleted.")
+	back(w, r, fmt.Sprintf("/t/%d", t.ID))
+}
+
+// setModerator is an admin making a member a moderator, or taking it back.
+func (s *Server) setModerator(w http.ResponseWriter, r *http.Request) {
+	handle := r.PathValue("handle")
+	who, err := s.st.MemberByHandle(r.Context(), handle)
+	if errors.Is(err, sql.ErrNoRows) {
+		s.say404(w, r, "Nobody here goes by @"+handle+".")
+		return
+	}
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	on := r.PostFormValue("on") == "1"
+	switch err := s.st.SetModerator(r.Context(), who.ID, on, me(r)); {
+	case errors.Is(err, store.ErrNotAdmin):
+		s.sayMessage(w, r, http.StatusForbidden, "Admins only", "Only an admin can make someone a moderator.")
+		return
+	case err != nil:
+		s.fail(w, r, err)
+		return
+	}
+	if on {
+		setFlash(w, "ok", "@"+who.Handle+" is a moderator now, and can delete anyone's posts.")
+	} else {
+		setFlash(w, "ok", "@"+who.Handle+" is no longer a moderator.")
+	}
+	s.hub.Publish(hub.Event{Kind: hub.Profile, MemberID: me(r).ID})
+	back(w, r, "/u/"+who.Handle)
+}
+
 // onPost runs an action on one reply of a thread and returns to it. What
 // the store refuses (your own post, not your thread) is said on the page.
 func (s *Server) onPost(w http.ResponseWriter, r *http.Request, do func(t *store.Thread, postID int64, m *store.Member) error) {
@@ -511,7 +633,7 @@ func (s *Server) onPost(w http.ResponseWriter, r *http.Request, do func(t *store
 	}
 	found := false
 	for _, p := range posts {
-		found = found || p.ID == postID
+		found = found || (p.ID == postID && !p.Deleted)
 	}
 	if !found {
 		s.say404(w, r, "That reply is not in this post.")
@@ -751,6 +873,9 @@ type personData struct {
 	Stats  store.MemberStats
 	IsMe   bool
 	Online bool
+	// Admin is true when the member looking is an admin, who may make
+	// this person a moderator.
+	Admin bool
 }
 
 func (s *Server) person(w http.ResponseWriter, r *http.Request) {
@@ -774,7 +899,7 @@ func (s *Server) person(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, err)
 		return
 	}
-	d := personData{M: m, Stats: stats, IsMe: m.ID == p.Me.ID}
+	d := personData{M: m, Stats: stats, IsMe: m.ID == p.Me.ID, Admin: p.Me.IsAdmin()}
 	for _, h := range s.hub.Online() {
 		d.Online = d.Online || h == m.Handle
 	}

@@ -5,8 +5,15 @@
     <h1>@{{.M.Handle}}</h1>
     {{if .Online}}<span class="on">● here now</span>{{end}}
   </div>
-  <p class="dim">{{.M.Name}} · member since {{month .M.CreatedAt}}</p>
+  <p class="dim">{{.M.Name}} · member since {{month .M.CreatedAt}}{{if .M.CanModerate}} · <span class="amber">◆ moderator</span>{{end}}</p>
   {{if .IsMe}}<div class="actions"><a class="btn primary" data-edit href="/profile">edit my profile</a></div>{{end}}
+  {{if .Admin}}
+  <form method="post" action="/u/{{.M.Handle}}/moderator" class="actions">
+    <input type="hidden" name="on" value="{{if .M.Moderator}}0{{else}}1{{end}}">
+    <button class="btn">{{if .M.Moderator}}stop being a moderator{{else}}make a moderator{{end}}</button>
+    <span class="dim">A moderator can delete anyone's posts.</span>
+  </form>
+  {{end}}
 </header>
 <dl class="facts">
   <dt class="label">Can help with</dt><dd>{{dash .M.Helps}}</dd>

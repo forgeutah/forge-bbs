@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -433,5 +434,248 @@ func TestThreadsStayInTheOrderTheyWereStarted(t *testing.T) {
 		if len(got) != 2 || got[0].ID != newer || got[1].ID != older {
 			t.Fatalf("%s: a reply moved the older thread up", name)
 		}
+	}
+}
+
+// people makes members with the given handles, in order.
+func people(t *testing.T, s *Store, names ...string) []*Member {
+	t.Helper()
+	var out []*Member
+	for i, n := range names {
+		m, err := s.UpsertMember(context.Background(), Identity{ForgeUserID: int64(100 + i), Email: n + "@example.com", Name: n})
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+func TestDeleteReply(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	m := people(t, s, "ann", "bob", "cy")
+	ann, bob, cy := m[0], m[1], m[2]
+	boards, _ := s.Boards(ctx, ann.ID)
+	tid, err := s.CreateThread(ctx, boards[0].ID, ann.ID, "Title", KindDiscussion, "opening")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, _ := s.Reply(ctx, tid, 0, bob.ID, "bob's reply, naming @ann")
+	under, _ := s.Reply(ctx, tid, first, cy.ID, "cy under bob")
+	last, _ := s.Reply(ctx, tid, 0, bob.ID, "bob's last word")
+
+	// Not yours, and you do not moderate: no.
+	if _, _, err := s.DeletePost(ctx, last, cy); !errors.Is(err, ErrNotYours) {
+		t.Fatalf("cy deleting bob's reply: %v, want ErrNotYours", err)
+	}
+
+	// Bob deletes his last reply. It is gone, the count drops, and nobody
+	// is told the thread has something new.
+	if err := s.MarkRead(ctx, tid, ann.ID); err != nil {
+		t.Fatal(err)
+	}
+	gotThread, whole, err := s.DeletePost(ctx, last, bob)
+	if err != nil || whole || gotThread != tid {
+		t.Fatalf("delete = thread %d, whole %v, %v", gotThread, whole, err)
+	}
+	posts, _ := s.Posts(ctx, ann.ID, tid)
+	if len(posts) != 3 || posts[2].ID != under {
+		t.Fatalf("after deleting a leaf: %d posts", len(posts))
+	}
+	th, err := s.Thread(ctx, ann.ID, tid)
+	if err != nil || th.Replies != 2 || th.Unread || th.LastPostID != under {
+		t.Fatalf("thread = %+v, %v; want 2 replies, read, ending at cy's", th, err)
+	}
+	// Twice is not found.
+	if _, _, err := s.DeletePost(ctx, last, bob); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("deleting again: %v", err)
+	}
+
+	// Bob deletes the reply cy answered. Its place is kept for cy's reply
+	// to hang from, with nothing of bob's left in it.
+	if _, _, err := s.DeletePost(ctx, first, bob); err != nil {
+		t.Fatal(err)
+	}
+	posts, _ = s.Posts(ctx, ann.ID, tid)
+	if len(posts) != 3 || !posts[1].Deleted || posts[1].Body != "" || posts[1].AuthorHandle != "" || posts[1].AuthorID != 0 {
+		t.Fatalf("place holder = %+v", posts[1])
+	}
+	if posts[2].ParentID != first || posts[2].Deleted {
+		t.Fatalf("cy's reply = %+v", posts[2])
+	}
+	if th, _ := s.Thread(ctx, ann.ID, tid); th.Replies != 1 {
+		t.Fatalf("replies = %d, want 1", th.Replies)
+	}
+	// Ann was mentioned in it; that notice is gone with it.
+	notes, _ := s.Notices(ctx, ann)
+	for _, n := range notes {
+		if n.PostID == first {
+			t.Fatal("a deleted reply still notifies")
+		}
+	}
+	// A deleted reply cannot be answered, marked helpful, or deleted by a
+	// moderator a second time.
+	if _, err := s.Reply(ctx, tid, first, ann.ID, "too late"); !errors.Is(err, ErrBadParent) {
+		t.Fatalf("replying to a deleted reply: %v", err)
+	}
+	if err := s.ToggleHelpful(ctx, first, ann.ID); err == nil {
+		t.Fatal("a deleted reply was marked helpful")
+	}
+	if ann.CanDelete(posts[1]) {
+		t.Fatal("a place holder is offered for deleting")
+	}
+
+	// When cy's goes too, the place holder has nothing to hold.
+	if _, _, err := s.DeletePost(ctx, under, cy); err != nil {
+		t.Fatal(err)
+	}
+	if posts, _ = s.Posts(ctx, ann.ID, tid); len(posts) != 1 {
+		t.Fatalf("%d posts left, want the opening one", len(posts))
+	}
+	// Nothing was removed from the database.
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM posts WHERE thread_id = ? AND deleted_by <> 0 AND body <> ''`, tid).Scan(&n); err != nil || n != 3 {
+		t.Fatalf("%d deleted rows kept, %v; want 3", n, err)
+	}
+}
+
+func TestDeleteThread(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	m := people(t, s, "ann", "bob")
+	ann, bob := m[0], m[1]
+	boards, _ := s.Boards(ctx, ann.ID)
+	tid, _ := s.CreateThread(ctx, boards[0].ID, ann.ID, "Going away", KindDiscussion, "opening @bob")
+	keep, _ := s.CreateThread(ctx, boards[0].ID, ann.ID, "Staying", KindDiscussion, "opening")
+	if _, err := s.Reply(ctx, tid, 0, bob.ID, "a reply"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteThread(ctx, tid, bob); !errors.Is(err, ErrNotYours) {
+		t.Fatalf("bob deleting ann's post: %v", err)
+	}
+	posts, _ := s.Posts(ctx, ann.ID, tid)
+	_, whole, err := s.DeletePost(ctx, posts[0].ID, ann)
+	if err != nil || !whole {
+		t.Fatalf("deleting the opening post: whole %v, %v", whole, err)
+	}
+	if _, err := s.Thread(ctx, ann.ID, tid); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("a deleted thread can still be opened: %v", err)
+	}
+	for name, list := range map[string]func() ([]*Thread, error){
+		"board": func() ([]*Thread, error) { return s.Threads(ctx, bob.ID, boards[0].ID) },
+		"feed":  func() ([]*Thread, error) { return s.Feed(ctx, bob.ID) },
+	} {
+		got, err := list()
+		if err != nil || len(got) != 1 || got[0].ID != keep {
+			t.Errorf("%s lists %d threads, %v; want only the one that stayed", name, len(got), err)
+		}
+	}
+	if notes, _ := s.Notices(ctx, bob); len(notes) != 0 {
+		t.Errorf("bob is still told about a deleted post: %+v", notes[0])
+	}
+	// Bob had not read it; it no longer counts as unread on the board.
+	after, _ := s.Boards(ctx, bob.ID)
+	if after[0].Unread != 1 {
+		t.Errorf("unread on the board = %d, want 1 (the one that stayed)", after[0].Unread)
+	}
+	if st, _ := s.Stats(ctx, ann.ID); st.Threads != 1 || st.Posts != 1 {
+		t.Errorf("ann's stats = %+v, want one thread and one post", st)
+	}
+	if err := s.DeleteThread(ctx, tid, ann); !errors.Is(err, sql.ErrNoRows) {
+		t.Errorf("deleting it twice: %v", err)
+	}
+}
+
+func TestModerators(t *testing.T) {
+	s := open(t)
+	ctx := context.Background()
+	m := people(t, s, "ann", "bob", "cy")
+	ann, bob, cy := m[0], m[1], m[2]
+	boards, _ := s.Boards(ctx, ann.ID)
+	tid, _ := s.CreateThread(ctx, boards[0].ID, ann.ID, "Spam", KindDiscussion, "buy things")
+
+	// Only an admin makes a moderator, and an admin is forge-proxy's to name.
+	if err := s.SetModerator(ctx, bob.ID, true, cy); !errors.Is(err, ErrNotAdmin) {
+		t.Fatalf("cy making bob a moderator: %v", err)
+	}
+	if err := s.SetModerator(ctx, bob.ID, true, bob); !errors.Is(err, ErrNotAdmin) {
+		t.Fatalf("bob making himself a moderator: %v", err)
+	}
+	admin, err := s.UpsertMember(ctx, Identity{ForgeUserID: 102, Email: "cy@example.com", Name: "cy", Roles: []string{"admin"}})
+	if err != nil || !admin.IsAdmin() || !admin.CanModerate() {
+		t.Fatalf("cy as admin = %+v, %v", admin, err)
+	}
+	if bob.CanModerate() {
+		t.Fatal("bob moderates before anyone said so")
+	}
+	if err := s.SetModerator(ctx, bob.ID, true, admin); err != nil {
+		t.Fatal(err)
+	}
+	bob, _ = s.Member(ctx, bob.ID)
+	if !bob.Moderator || !bob.CanModerate() || bob.IsAdmin() {
+		t.Fatalf("bob = %+v", bob)
+	}
+	// Signing in again, with whatever roles forge-proxy sends, keeps it.
+	if again, err := s.UpsertMember(ctx, Identity{ForgeUserID: 101, Email: "bob@example.com", Name: "bob"}); err != nil || !again.Moderator {
+		t.Fatalf("bob after signing in again = %+v, %v", again, err)
+	}
+	// A moderator deletes what is not theirs, and cannot make moderators.
+	if err := s.DeleteThread(ctx, tid, bob); err != nil {
+		t.Fatalf("a moderator deleting a post: %v", err)
+	}
+	if err := s.SetModerator(ctx, ann.ID, true, bob); !errors.Is(err, ErrNotAdmin) {
+		t.Fatalf("a moderator making a moderator: %v", err)
+	}
+	// forge-proxy's moderator role counts too, without the flag.
+	if r, _ := s.UpsertMember(ctx, Identity{ForgeUserID: 100, Email: "ann@example.com", Name: "ann", Roles: []string{"moderator"}}); !r.CanModerate() || r.Moderator {
+		t.Fatalf("ann with the role = %+v", r)
+	}
+	// And it can be taken away, here and from the server's command line.
+	if err := s.SetModerator(ctx, bob.ID, false, admin); err != nil {
+		t.Fatal(err)
+	}
+	if bob, _ = s.Member(ctx, bob.ID); bob.CanModerate() {
+		t.Fatal("bob still moderates")
+	}
+	if err := s.SetModeratorByHandle(ctx, "@Bob", true); err != nil {
+		t.Fatal(err)
+	}
+	if bob, _ = s.Member(ctx, bob.ID); !bob.Moderator {
+		t.Fatal("the command line did not make bob a moderator")
+	}
+	if err := s.SetModeratorByHandle(ctx, "nobody", true); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("an unknown handle: %v", err)
+	}
+}
+
+// A database from before deleting existed gets the columns, and what is in
+// it is not deleted.
+func TestOldDatabasesGainTheDeleteColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "bbs.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	ann := people(t, s, "ann")[0]
+	boards, _ := s.Boards(ctx, ann.ID)
+	tid, _ := s.CreateThread(ctx, boards[0].ID, ann.ID, "Old", KindDiscussion, "from before")
+	for _, c := range []string{"posts DROP COLUMN deleted_at", "posts DROP COLUMN deleted_by", "threads DROP COLUMN deleted_at", "threads DROP COLUMN deleted_by", "members DROP COLUMN moderator"} {
+		if _, err := s.db.Exec(`ALTER TABLE ` + c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Close()
+	if s, err = Open(path); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	th, err := s.Thread(ctx, ann.ID, tid)
+	if err != nil || th.Title != "Old" {
+		t.Fatalf("the old thread: %+v, %v", th, err)
+	}
+	if m, _ := s.Member(ctx, ann.ID); m.Moderator {
+		t.Fatal("an old member came back a moderator")
 	}
 }

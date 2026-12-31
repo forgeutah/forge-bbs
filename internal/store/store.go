@@ -171,6 +171,13 @@ func Open(path string) (*Store, error) {
 var addedColumns = []struct{ table, column, def string }{
 	{"members", "intro_off", "INTEGER NOT NULL DEFAULT 0"},
 	{"posts", "parent_id", "INTEGER NOT NULL DEFAULT 0"},
+	// Deleting hides: nothing a member wrote is ever removed from the
+	// database. deleted_at is when, and deleted_by the member who did it.
+	{"posts", "deleted_at", "INTEGER NOT NULL DEFAULT 0"},
+	{"posts", "deleted_by", "INTEGER NOT NULL DEFAULT 0"},
+	{"threads", "deleted_at", "INTEGER NOT NULL DEFAULT 0"},
+	{"threads", "deleted_by", "INTEGER NOT NULL DEFAULT 0"},
+	{"members", "moderator", "INTEGER NOT NULL DEFAULT 0"},
 }
 
 func (s *Store) migrate() error {
@@ -246,7 +253,10 @@ type Member struct {
 	OpenTalk    bool
 	Onboarded   bool
 	// IntroOff is the member's choice to skip the login animation.
-	IntroOff   bool
+	IntroOff bool
+	// Moderator is set here, by an admin, and lets the member delete
+	// anyone's posts. See CanModerate.
+	Moderator  bool
 	CreatedAt  time.Time
 	LastSeenAt time.Time
 }
@@ -261,7 +271,28 @@ func (m *Member) IsAdmin() bool {
 	return false
 }
 
-const memberCols = `id, forge_user_id, email, name, handle, roles, helps, learning, open_mentor, open_pair, open_talk, onboarded, intro_off, created_at, last_seen_at`
+// CanModerate reports whether the member may delete other people's posts:
+// a moderator made here, or anyone forge-proxy calls an admin or a
+// moderator.
+func (m *Member) CanModerate() bool {
+	if m.Moderator {
+		return true
+	}
+	for _, r := range m.Roles {
+		if r == "admin" || r == "moderator" {
+			return true
+		}
+	}
+	return false
+}
+
+// CanDelete reports whether the member may delete a post: their own, or
+// anyone's if they moderate. A post already deleted cannot be deleted again.
+func (m *Member) CanDelete(p *Post) bool {
+	return p != nil && !p.Deleted && (p.AuthorID == m.ID || m.CanModerate())
+}
+
+const memberCols = `id, forge_user_id, email, name, handle, roles, helps, learning, open_mentor, open_pair, open_talk, onboarded, intro_off, moderator, created_at, last_seen_at`
 
 type scanner interface{ Scan(dest ...any) error }
 
@@ -270,7 +301,7 @@ func scanMember(r scanner) (*Member, error) {
 	var roles string
 	var created, seen int64
 	if err := r.Scan(&m.ID, &m.ForgeUserID, &m.Email, &m.Name, &m.Handle, &roles, &m.Helps, &m.Learning,
-		&m.OpenMentor, &m.OpenPair, &m.OpenTalk, &m.Onboarded, &m.IntroOff, &created, &seen); err != nil {
+		&m.OpenMentor, &m.OpenPair, &m.OpenTalk, &m.Onboarded, &m.IntroOff, &m.Moderator, &created, &seen); err != nil {
 		return nil, err
 	}
 	if roles != "" {
@@ -458,9 +489,10 @@ type MemberStats struct {
 func (s *Store) Stats(ctx context.Context, memberID int64) (MemberStats, error) {
 	var st MemberStats
 	if err := s.db.QueryRowContext(ctx, `SELECT
-		(SELECT COUNT(*) FROM threads WHERE author_id = ?1),
-		(SELECT COUNT(*) FROM posts WHERE author_id = ?1),
-		(SELECT COUNT(*) FROM post_helpful h JOIN posts p ON p.id = h.post_id WHERE p.author_id = ?1)`, memberID).
+		(SELECT COUNT(*) FROM threads WHERE author_id = ?1 AND deleted_at = 0),
+		(SELECT COUNT(*) FROM posts p JOIN threads t ON t.id = p.thread_id WHERE p.author_id = ?1 AND p.deleted_at = 0 AND t.deleted_at = 0),
+		(SELECT COUNT(*) FROM post_helpful h JOIN posts p ON p.id = h.post_id JOIN threads t ON t.id = p.thread_id
+		   WHERE p.author_id = ?1 AND p.deleted_at = 0 AND t.deleted_at = 0)`, memberID).
 		Scan(&st.Threads, &st.Posts, &st.Helpful); err != nil {
 		return st, err
 	}
@@ -500,8 +532,8 @@ func (s *Store) Boards(ctx context.Context, viewerID int64) ([]*Board, error) {
 		EXISTS(SELECT 1 FROM board_members bm WHERE bm.board_id = b.id AND bm.member_id = ?1),
 		(SELECT COUNT(*) FROM board_members bm WHERE bm.board_id = b.id),
 		(SELECT COUNT(*) FROM threads t LEFT JOIN thread_reads r ON r.thread_id = t.id AND r.member_id = ?1
-		   WHERE t.board_id = b.id AND COALESCE(r.last_post_id, 0) < t.last_post_id),
-		COALESCE((SELECT MAX(t.last_post_at) FROM threads t WHERE t.board_id = b.id), 0)
+		   WHERE t.board_id = b.id AND t.deleted_at = 0 AND COALESCE(r.last_post_id, 0) < t.last_post_id),
+		COALESCE((SELECT MAX(t.last_post_at) FROM threads t WHERE t.board_id = b.id AND t.deleted_at = 0), 0)
 		FROM boards b ORDER BY b.position, b.slug`, viewerID)
 	if err != nil {
 		return nil, err
@@ -563,7 +595,7 @@ type Thread struct {
 }
 
 const threadSelect = `SELECT t.id, t.board_id, b.slug, t.author_id, m.handle, t.title, t.kind,
-	(SELECT COUNT(*) FROM posts p WHERE p.thread_id = t.id) - 1,
+	(SELECT COUNT(*) FROM posts p WHERE p.thread_id = t.id AND p.deleted_at = 0) - 1,
 	COALESCE(r.last_post_id, 0) < t.last_post_id, t.created_at, t.last_post_at, t.last_post_id,
 	COALESCE((SELECT p.body FROM posts p WHERE p.thread_id = t.id ORDER BY p.id LIMIT 1), '')
 	FROM threads t JOIN boards b ON b.id = t.board_id JOIN members m ON m.id = t.author_id
@@ -583,7 +615,7 @@ func scanThread(r scanner) (*Thread, error) {
 // Threads lists a board's threads, newest first. A reply does not move a
 // thread: the order is by when each was started.
 func (s *Store) Threads(ctx context.Context, viewerID, boardID int64) ([]*Thread, error) {
-	rows, err := s.db.QueryContext(ctx, threadSelect+` WHERE t.board_id = ?2 ORDER BY t.created_at DESC, t.id DESC LIMIT 200`, viewerID, boardID)
+	rows, err := s.db.QueryContext(ctx, threadSelect+` WHERE t.board_id = ?2 AND t.deleted_at = 0 ORDER BY t.created_at DESC, t.id DESC LIMIT 200`, viewerID, boardID)
 	if err != nil {
 		return nil, err
 	}
@@ -604,6 +636,7 @@ func (s *Store) Threads(ctx context.Context, viewerID, boardID int64) ([]*Thread
 func (s *Store) Feed(ctx context.Context, viewerID int64) ([]*Thread, error) {
 	rows, err := s.db.QueryContext(ctx, threadSelect+` WHERE EXISTS
 		(SELECT 1 FROM board_members bm WHERE bm.board_id = t.board_id AND bm.member_id = ?1)
+		AND t.deleted_at = 0
 		ORDER BY t.created_at DESC, t.id DESC LIMIT 200`, viewerID)
 	if err != nil {
 		return nil, err
@@ -656,7 +689,7 @@ func (s *Store) Notices(ctx context.Context, me *Member) ([]*Notice, error) {
 		JOIN members m ON m.id = p.author_id
 		LEFT JOIN posts pp ON pp.id = p.parent_id
 		LEFT JOIN thread_reads r ON r.thread_id = t.id AND r.member_id = ?1
-		WHERE p.author_id <> ?1 AND p.created_at >= ?2
+		WHERE p.author_id <> ?1 AND p.created_at >= ?2 AND p.deleted_at = 0 AND t.deleted_at = 0
 		  AND (t.author_id = ?1 OR pp.author_id = ?1 OR instr(lower(p.body), ?3) > 0)
 		ORDER BY p.id DESC LIMIT 300`, me.ID, s.now().Add(-noticeWindow).Unix(), at)
 	if err != nil {
@@ -713,7 +746,7 @@ func Mentions(body, handle string) bool {
 
 // Thread returns one thread.
 func (s *Store) Thread(ctx context.Context, viewerID, threadID int64) (*Thread, error) {
-	return scanThread(s.db.QueryRowContext(ctx, threadSelect+` WHERE t.id = ?2`, viewerID, threadID))
+	return scanThread(s.db.QueryRowContext(ctx, threadSelect+` WHERE t.id = ?2 AND t.deleted_at = 0`, viewerID, threadID))
 }
 
 // ErrEmpty is returned when a title or body is blank.
@@ -770,14 +803,20 @@ type Post struct {
 	Helpful      int
 	MarkedByMe   bool
 	CreatedAt    time.Time
+	// Deleted is set for a reply that was deleted but still has replies
+	// under it, which need something to hang from. Nothing of it is left
+	// but its place: no body, and no author.
+	Deleted bool
 }
 
-// Posts returns a thread's posts, oldest first.
+// Posts returns a thread's posts, oldest first. A deleted reply is left out,
+// unless replies to it are still there: then it comes back as an empty
+// place holder, marked Deleted.
 func (s *Store) Posts(ctx context.Context, viewerID, threadID int64) ([]*Post, error) {
 	rows, err := s.db.QueryContext(ctx, `SELECT p.id, p.thread_id, p.author_id, m.handle, m.helps, p.body,
 		(SELECT COUNT(*) FROM post_helpful h WHERE h.post_id = p.id),
 		EXISTS(SELECT 1 FROM post_helpful h WHERE h.post_id = p.id AND h.member_id = ?1),
-		p.created_at, p.parent_id
+		p.created_at, p.parent_id, p.deleted_at <> 0
 		FROM posts p JOIN members m ON m.id = p.author_id WHERE p.thread_id = ?2 ORDER BY p.id`, viewerID, threadID)
 	if err != nil {
 		return nil, err
@@ -787,13 +826,43 @@ func (s *Store) Posts(ctx context.Context, viewerID, threadID int64) ([]*Post, e
 	for rows.Next() {
 		var p Post
 		var created int64
-		if err := rows.Scan(&p.ID, &p.ThreadID, &p.AuthorID, &p.AuthorHandle, &p.AuthorHelps, &p.Body, &p.Helpful, &p.MarkedByMe, &created, &p.ParentID); err != nil {
+		if err := rows.Scan(&p.ID, &p.ThreadID, &p.AuthorID, &p.AuthorHandle, &p.AuthorHelps, &p.Body, &p.Helpful, &p.MarkedByMe, &created, &p.ParentID, &p.Deleted); err != nil {
 			return nil, err
 		}
 		p.CreatedAt = time.Unix(created, 0)
+		if p.Deleted {
+			// What it said and who said it stay in the database, and go
+			// no further than this.
+			p.AuthorID, p.AuthorHandle, p.AuthorHelps, p.Body, p.Helpful, p.MarkedByMe = 0, "", "", "", 0, false
+		}
 		out = append(out, &p)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return withoutDeadEnds(out), nil
+}
+
+// withoutDeadEnds drops each deleted post that nothing live is under.
+// Replies come after what they answer, so one pass from the newest back
+// knows, by the time it reaches a post, whether anything under it is kept.
+func withoutDeadEnds(posts []*Post) []*Post {
+	holds := make(map[int64]bool, len(posts))
+	keep := make([]bool, len(posts))
+	for i := len(posts) - 1; i >= 0; i-- {
+		p := posts[i]
+		keep[i] = !p.Deleted || holds[p.ID]
+		if keep[i] {
+			holds[p.ParentID] = true
+		}
+	}
+	out := posts[:0]
+	for i, p := range posts {
+		if keep[i] {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 // ErrBadParent is returned by Reply when the post being answered is not in
@@ -816,7 +885,7 @@ func (s *Store) Reply(ctx context.Context, threadID, parentID, authorID int64, b
 	if parentID != 0 {
 		var parentThread, opening int64
 		err := tx.QueryRowContext(ctx, `SELECT p.thread_id, (SELECT MIN(id) FROM posts WHERE thread_id = p.thread_id)
-			FROM posts p WHERE p.id = ?`, parentID).Scan(&parentThread, &opening)
+			FROM posts p WHERE p.id = ? AND p.deleted_at = 0`, parentID).Scan(&parentThread, &opening)
 		if errors.Is(err, sql.ErrNoRows) || (err == nil && parentThread != threadID) {
 			return 0, ErrBadParent
 		}
@@ -861,7 +930,7 @@ func (s *Store) MarkBoardRead(ctx context.Context, boardID, memberID int64) erro
 // your own post.
 func (s *Store) ToggleHelpful(ctx context.Context, postID, memberID int64) error {
 	var author int64
-	if err := s.db.QueryRowContext(ctx, `SELECT author_id FROM posts WHERE id = ?`, postID).Scan(&author); err != nil {
+	if err := s.db.QueryRowContext(ctx, `SELECT author_id FROM posts WHERE id = ? AND deleted_at = 0`, postID).Scan(&author); err != nil {
 		return err
 	}
 	if author == memberID {
@@ -876,6 +945,104 @@ func (s *Store) ToggleHelpful(ctx context.Context, postID, memberID int64) error
 	}
 	_, err = s.db.ExecContext(ctx, `INSERT INTO post_helpful (post_id, member_id) VALUES (?, ?)`, postID, memberID)
 	return err
+}
+
+// ErrNotYours is returned when a member tries to delete what they did not
+// write and may not moderate.
+var ErrNotYours = errors.New("only the person who wrote it, or a moderator, can delete it")
+
+// DeletePost deletes a post for the member by, who must have written it or
+// be a moderator. Deleting the opening post deletes the whole thread, its
+// replies with it, and whole says so. It returns the thread the post was in.
+//
+// Nothing is removed from the database: the rows are marked, with who did
+// it and when, and every query leaves them out. It returns sql.ErrNoRows
+// when there is no such post, or it is already deleted.
+func (s *Store) DeletePost(ctx context.Context, postID int64, by *Member) (threadID int64, whole bool, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, false, err
+	}
+	defer tx.Rollback()
+	var author, opening int64
+	if err := tx.QueryRowContext(ctx, `SELECT p.thread_id, p.author_id, (SELECT MIN(id) FROM posts WHERE thread_id = p.thread_id)
+		FROM posts p JOIN threads t ON t.id = p.thread_id
+		WHERE p.id = ? AND p.deleted_at = 0 AND t.deleted_at = 0`, postID).Scan(&threadID, &author, &opening); err != nil {
+		return 0, false, err
+	}
+	if author != by.ID && !by.CanModerate() {
+		return threadID, false, ErrNotYours
+	}
+	now := s.now().Unix()
+	if postID == opening {
+		if _, err := tx.ExecContext(ctx, `UPDATE threads SET deleted_at = ?, deleted_by = ? WHERE id = ?`, now, by.ID, threadID); err != nil {
+			return 0, false, err
+		}
+		return threadID, true, tx.Commit()
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE posts SET deleted_at = ?, deleted_by = ? WHERE id = ?`, now, by.ID, postID); err != nil {
+		return 0, false, err
+	}
+	// The thread's latest post is what "unread" is measured against. If
+	// that was the one deleted, step back to the latest that is left, so
+	// nobody is told there is something new when there is not.
+	if _, err := tx.ExecContext(ctx, `UPDATE threads SET
+		last_post_id = (SELECT MAX(id) FROM posts WHERE thread_id = ?1 AND deleted_at = 0),
+		last_post_at = (SELECT created_at FROM posts WHERE thread_id = ?1 AND deleted_at = 0 ORDER BY id DESC LIMIT 1)
+		WHERE id = ?1`, threadID); err != nil {
+		return 0, false, err
+	}
+	return threadID, false, tx.Commit()
+}
+
+// DeleteThread deletes a thread and everything in it, for its author or a
+// moderator: DeletePost on its opening post.
+func (s *Store) DeleteThread(ctx context.Context, threadID int64, by *Member) error {
+	var opening int64
+	if err := s.db.QueryRowContext(ctx, `SELECT COALESCE(MIN(p.id), 0) FROM posts p JOIN threads t ON t.id = p.thread_id
+		WHERE t.id = ? AND t.deleted_at = 0`, threadID).Scan(&opening); err != nil {
+		return err
+	}
+	if opening == 0 {
+		return sql.ErrNoRows
+	}
+	_, _, err := s.DeletePost(ctx, opening, by)
+	return err
+}
+
+// ErrNotAdmin is returned when someone who is not an admin tries to make or
+// unmake a moderator.
+var ErrNotAdmin = errors.New("only an admin can make someone a moderator")
+
+// SetModerator makes a member a moderator, or stops them being one. by must
+// be an admin: the admin role is forge-proxy's to give, so there is always
+// someone outside the BBS who decides who can do this.
+func (s *Store) SetModerator(ctx context.Context, memberID int64, on bool, by *Member) error {
+	if by == nil || !by.IsAdmin() {
+		return ErrNotAdmin
+	}
+	return s.setModerator(ctx, memberID, on)
+}
+
+// SetModeratorByHandle is SetModerator from the command line on the server,
+// where being able to run the command is the authority.
+func (s *Store) SetModeratorByHandle(ctx context.Context, handle string, on bool) error {
+	m, err := s.MemberByHandle(ctx, strings.TrimPrefix(handle, "@"))
+	if err != nil {
+		return err
+	}
+	return s.setModerator(ctx, m.ID, on)
+}
+
+func (s *Store) setModerator(ctx context.Context, memberID int64, on bool) error {
+	res, err := s.db.ExecContext(ctx, `UPDATE members SET moderator = ? WHERE id = ?`, on, memberID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return sql.ErrNoRows
+	}
+	return nil
 }
 
 // ------------------------------------------------------------------- chat

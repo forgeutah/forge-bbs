@@ -21,6 +21,7 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"io"
@@ -564,9 +565,50 @@ func newServer(cfg config, st *store.Store, h *hub.Hub, pv *preview.Service) (*s
 // scripts/version.sh (see deploy/deploy.sh); a plain `go build` leaves it.
 var version = "dev"
 
+// moderatorCommand is "forge-bbs moderator <handle> [off]", run on the
+// server: it makes a member a moderator, or with off stops them being one.
+// It is the way in when nobody has forge-proxy's admin role, which is what
+// doing this from inside the BBS takes. It opens the database in
+// FORGE_BBS_DATA_DIR directly, and works while the server is running.
+func moderatorCommand(args []string, out io.Writer) error {
+	if len(args) < 1 || len(args) > 2 || (len(args) == 2 && args[1] != "on" && args[1] != "off") {
+		return errors.New("usage: forge-bbs moderator <handle> [on|off]")
+	}
+	on := len(args) == 1 || args[1] == "on"
+	path := filepath.Join(env("FORGE_BBS_DATA_DIR", "data"), "bbs.db")
+	if _, err := os.Stat(path); err != nil {
+		return fmt.Errorf("no database at %s: set FORGE_BBS_DATA_DIR to the server's data directory", path)
+	}
+	st, err := store.Open(path)
+	if err != nil {
+		return err
+	}
+	defer st.Close()
+	handle := strings.TrimPrefix(args[0], "@")
+	switch err := st.SetModeratorByHandle(context.Background(), handle, on); {
+	case errors.Is(err, sql.ErrNoRows):
+		return fmt.Errorf("nobody here goes by @%s", handle)
+	case err != nil:
+		return err
+	}
+	if on {
+		fmt.Fprintf(out, "@%s is a moderator now, and can delete anyone's posts.\n", handle)
+	} else {
+		fmt.Fprintf(out, "@%s is no longer a moderator.\n", handle)
+	}
+	return nil
+}
+
 func main() {
 	if len(os.Args) == 2 && (os.Args[1] == "version" || os.Args[1] == "--version") {
 		fmt.Println(version)
+		return
+	}
+	if len(os.Args) >= 2 && os.Args[1] == "moderator" {
+		if err := moderatorCommand(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "forge-bbs:", err)
+			os.Exit(1)
+		}
 		return
 	}
 	cfg, err := loadConfig()

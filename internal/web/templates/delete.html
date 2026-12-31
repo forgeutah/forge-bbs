@@ -1,0 +1,22 @@
+{{define "main"}}{{with .Data}}
+<header class="head">
+  <p class="crumb"><a data-back href="/t/{{.T.ID}}#p{{.Post.ID}}">{{.T.Title}}</a> ›</p>
+  <div class="head-line"><h1>{{if .Whole}}Delete this post?{{else}}Delete this reply?{{end}}</h1></div>
+</header>
+<blockquote class="doomed">
+  <p class="dim"><span class="at">@{{.Post.AuthorHandle}}</span> · {{ago .Post.CreatedAt}}</p>
+  {{if .Whole}}<p class="strong">{{.T.Title}}</p>{{end}}
+  {{.Body}}
+</blockquote>
+{{if .Whole}}
+<p>{{if .T.Replies}}The post and its <strong>{{plural .T.Replies "reply" "replies"}}</strong> will be gone, for everyone.{{else}}The post will be gone, for everyone.{{end}}</p>
+{{else}}
+<p>The reply will be gone, for everyone. Replies under it stay, under a place marked deleted.</p>
+{{end}}
+{{if not .Mine}}<p class="dim">This is not yours: you are deleting it as a moderator.</p>{{end}}
+<form method="post" action="/t/{{.T.ID}}/delete" class="actions">
+  <input type="hidden" name="post" value="{{.Post.ID}}">
+  <button class="btn danger">{{if .Whole}}delete the post{{else}}delete the reply{{end}}</button>
+  <a class="btn" href="/t/{{.T.ID}}#p{{.Post.ID}}">keep it</a>
+</form>
+{{end}}{{end}}

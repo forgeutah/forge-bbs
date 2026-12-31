@@ -23,7 +23,7 @@ var templateFS embed.FS
 // the layout.
 type pages map[string]*template.Template
 
-var pageFiles = []string{"list.html", "boards.html", "thread.html", "new.html", "chat.html", "people.html", "person.html", "profile.html", "message.html"}
+var pageFiles = []string{"list.html", "boards.html", "thread.html", "new.html", "chat.html", "people.html", "person.html", "profile.html", "message.html", "delete.html"}
 
 func loadPages() (pages, error) {
 	funcs := template.FuncMap{

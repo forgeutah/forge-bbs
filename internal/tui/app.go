@@ -4,6 +4,8 @@ package tui
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -256,6 +258,11 @@ func (a *App) onEvent(e hub.Event) {
 		}
 	case hub.Profile:
 		a.reloadPeople()
+		// What this member may do can change too: an admin can make
+		// them a moderator while they are connected.
+		if me, err := a.st.Member(a.ctx, a.me.ID); err == nil {
+			a.me = me
+		}
 	case hub.Preview:
 		// A link somewhere has a preview now.
 		// If it is in a post on screen, this is where it appears.
@@ -414,6 +421,7 @@ func (a *App) helpView() (string, []hint, string) {
 		{"r", "reply to the selected reply; R replies to the original post (OP)"},
 		{"enter", "on \"N more replies\": step into the replies folded under it"},
 		{"+", "mark the selected reply helpful"},
+		{"D", "delete the selected post or reply: your own, or anyone's if you moderate"},
 		{"y", "copy a link from the selected post (cmd-click or ctrl-click opens one)"},
 		{"h / l", "left and right: back out of a post or list, into one"},
 		{"m", "mark every post on this board read; M does every board"},
@@ -488,6 +496,14 @@ func (a *App) reloadPosts() {
 		return
 	}
 	fresh, err := a.st.Thread(a.ctx, a.me.ID, t.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		// Deleted while it was open here: back to the list it was on.
+		a.threads.closeThread()
+		a.compose, a.threads.reserve = nil, 0
+		a.reloadThreads()
+		a.say("this post was deleted")
+		return
+	}
 	if err != nil {
 		a.fail(err)
 		return
